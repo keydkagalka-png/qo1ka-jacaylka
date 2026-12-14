@@ -1,0 +1,33 @@
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(1000px 600px at 80% -10%,#7b2d8b55,transparent),radial-gradient(800px 500px at 0% 110%,#d6336c33,transparent),#12071f;color:#fff}
+.wrap{max-width:860px;margin:0 auto;padding:20px 16px 60px}.hidden{display:none!important}
+.brand{display:flex;align-items:center;gap:12px}.brand .heart{background:#ffd21f;color:#2a0a3a;width:52px;height:52px;border-radius:16px;display:grid;place-items:center;font-size:30px}
+h1{margin:0;font-size:34px}.tag{color:#d8c7f5;font-size:18px}
+.card{background:linear-gradient(160deg,#3b1660,#24103f);border:1px solid #6d3fa055;border-radius:24px;padding:20px;margin:18px 0}
+input{width:100%;padding:14px;border-radius:14px;border:1px solid #6d3fa0;background:#180a2c;color:#fff;font-size:16px;margin:6px 0}
+button{border:0;border-radius:999px;padding:12px 20px;font-size:16px;font-weight:700;cursor:pointer;background:#3b1660;color:#fff;border:1px solid #6d3fa0}
+button.primary{background:#ffd21f;color:#2a0a3a;width:100%;margin-top:10px}button.primary.alt{background:#a855f7;color:#fff}
+button.small{width:auto;margin:0;white-space:nowrap}button.danger{background:#e11d48;border-color:#e11d48}
+button.on{background:#ffd21f;color:#2a0a3a}
+.check{display:flex;gap:10px;align-items:center;color:#d8c7f5;margin:10px 0}.check input{width:auto}
+.error{color:#fda4af;min-height:20px}.hint{color:#c4b0e8;font-size:14px}
+.roomHead{display:flex;justify-content:space-between;align-items:start}.live{background:#e11d48;padding:6px 14px;border-radius:999px;font-weight:800}
+#roomMeta{color:#d8c7f5;margin:4px 0}
+.codeBar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#24103f;border:1px solid #6d3fa055;border-radius:999px;padding:10px 16px;margin:14px 0}
+.codeBar button{background:#ffd21f;color:#2a0a3a;padding:8px 16px}
+.stageCard{background:#1c0b33;border:1px solid #6d3fa055;border-radius:28px;overflow:hidden;margin:14px 0}
+#stage{position:relative;min-height:320px;background:radial-gradient(600px 400px at 50% 0%,#5b21b6aa,transparent),#1c0b33;display:grid;place-items:center}
+#stage video,#stage iframe{width:100%;height:min(70vh,560px);border:0;background:#000}
+#stageEmpty{text-align:center;padding:40px 20px;color:#e9defc}.bigHeart{font-size:72px;color:#ff2d55}
+#stageMsg{position:absolute;inset:auto 16px 16px 16px;background:#12071fee;border:1px solid #6d3fa0;border-radius:18px;padding:16px;text-align:center}
+.stageBar{display:flex;justify-content:space-between;align-items:center;padding:12px 16px}
+.row{display:flex;gap:10px}.row input{margin:0}
+.controls{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+#tiles{display:flex;gap:10px;flex-wrap:wrap}#tiles video{width:180px;aspect-ratio:4/3;object-fit:cover;border-radius:18px;background:#000;border:1px solid #6d3fa0}
+#users{color:#d8c7f5;margin-bottom:10px}
+#chatBox{height:240px;overflow:auto;display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.msg{background:#180a2c;border-radius:16px;padding:10px 14px;max-width:85%}.msg.me{align-self:flex-end;background:#5b21b6}
+.msg b{display:block;font-size:13px;color:#ffd21f}
+#hearts{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.floatHeart{position:absolute;bottom:-40px;font-size:34px;animation:rise 2.6s ease-out forwards}
+@keyframes rise{to{transform:translateY(-105vh) rotate(20deg);opacity:0}}
+@media(max-width:560px){h1{font-size:27px}#stage{min-height:240px}.controls button{flex:1}}

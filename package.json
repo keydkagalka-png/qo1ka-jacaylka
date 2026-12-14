@@ -1,0 +1,1 @@
+{"dependencies":{"express":"^4.19.2","socket.io":"^4.7.5"},"description":"Qolka Jacaylka — watch together rooms with chat, sync playback and in-room video","engines":{"node":">=18"},"main":"server.js","name":"qolka-jacaylka-server","scripts":{"dev":"node --watch server.js","start":"node server.js"},"version":"1.0.0"}

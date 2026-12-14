@@ -111,7 +111,12 @@ socket.on('reaction', emoji => {
 /* Camera / mic / screen (WebRTC mesh) */
 function tile(id, stream, muted) {
   let v = document.querySelector(`video[data-peer="${id}"]`);
-  if (!v) { v = document.createElement('video'); v.dataset.peer = id; v.autoplay = true; v.playsInline = true; $('tiles').append(v); }
+  if (!v) {
+    v = document.createElement('video'); v.dataset.peer = id; v.autoplay = true; v.playsInline = true;
+    v.title = 'Taabo si shaashaddu u weynaato';
+    v.onclick = () => { (v.requestFullscreen || v.webkitEnterFullscreen)?.call(v); };
+    $('tiles').append(v);
+  }
   v.srcObject = stream; v.muted = !!muted;
 }
 function makePeer(id, initiator) {

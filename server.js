@@ -68,8 +68,38 @@ async function safeFetch(raw, opts = {}, redirects = 0) {
 
 /* ---------------- Media resolution ---------------- */
 const decode = s => String(s || '')
-  .replace(/\\u0026/gi, '&').replace(/\\\//g, '/')
+  .replace(/\\u([0-9a-f]{4})/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)))
+  .replace(/\\\//g, '/')
+  .replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)))
+  .replace(/&#(\d+);/g, (_m, d) => String.fromCharCode(Number(d)))
   .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+
+/* Some sites serve a different page to phones, or only after an age/consent
+   cookie. Try a few ordinary browser profiles before giving up. */
+async function fetchPage(raw, referer) {
+  const profiles = [
+    { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate', 'Upgrade-Insecure-Requests': '1' },
+    { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+      Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' },
+    { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+      Cookie: 'age_verified=1; ageVerified=1; over18=1; adult=1; consent=1; cookie_consent=1' }
+  ];
+  let best = null;
+  for (const headers of profiles) {
+    try {
+      const res = await safeFetch(raw, { headers: { ...headers, ...(referer ? { Referer: referer } : {}) } });
+      const ctype = res.headers.get('content-type') || '';
+      if (/video|mpegurl/i.test(ctype)) return { status: res.status, finalUrl: res.finalUrl, ctype, html: '' };
+      const html = (await res.text()).slice(0, 3_000_000);
+      const result = { status: res.status, finalUrl: res.finalUrl, ctype, html };
+      if (res.ok && html) return result;
+      if (!best || html.length > best.html.length) best = result;
+    } catch { /* try the next profile */ }
+  }
+  if (best) return best;
+  throw new Error('Website-kani wuu xannibay server-ka qolka, markaa filmkiisa halkan lagama soo qaadi karo. Isku day link film oo toos ah (mp4/m3u8), YouTube, ama isticmaal Wadaag shaashad.');
+}
 function embedFor(u) {
   const h = u.hostname.replace(/^www\./, '');
   let m;
@@ -90,7 +120,8 @@ function embedFor(u) {
 const isDirectMedia = u => /\.(mp4|webm|mov|m4v|ogv|m3u8)(\?|$)/i.test(u.href);
 const proxyUrl = (url, ref) => `/api/proxy?url=${encodeURIComponent(url)}${ref ? `&ref=${encodeURIComponent(ref)}` : ''}`;
 
-function extractFromHtml(html, base) {
+function extractFromHtml(rawHtml, base) {
+  const html = decode(rawHtml);
   const found = [];
   const push = (raw, score) => {
     if (!raw) return;
@@ -102,24 +133,25 @@ function extractFromHtml(html, base) {
   // OpenGraph / Twitter video
   for (const m of html.matchAll(/<meta[^>]+(?:property|name)=["'](?:og:video(?::url|:secure_url)?|twitter:player:stream)["'][^>]+content=["']([^"']+)["']/gi)) push(m[1], 90);
   for (const m of html.matchAll(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:video(?::url|:secure_url)?|twitter:player:stream)["']/gi)) push(m[1], 90);
-  // <video src> and <source src>
-  for (const m of html.matchAll(/<(?:video|source)[^>]+src=["']([^"']+)["']/gi)) push(m[1], 95);
-  // JSON-LD / player config keys
-  for (const m of html.matchAll(/["'](?:contentUrl|file|src|source|hls|stream|videoUrl|video_url)["']\s*:\s*["']([^"']+\.(?:m3u8|mp4|webm)[^"']*)["']/gi)) push(m[1], 85);
-  // Any direct stream URL in the page
-  for (const m of html.matchAll(/https?:\\?\/\\?\/[^\s"'<>\\]+?\.(?:m3u8|mp4|webm)(?:\?[^\s"'<>]*)?/gi)) push(m[0], /\.m3u8/i.test(m[0]) ? 80 : 70);
-  // Player iframes (embed pages usually allow framing)
+  // <video>/<source> src and lazy data-src variants
+  for (const m of html.matchAll(/<(?:video|source)[^>]+(?:src|data-src|data-file|data-video)=["']([^"']+)["']/gi)) push(m[1], 95);
+  // Player config keys (JW Player, Video.js, Plyr, custom JSON, JSON-LD)
+  for (const m of html.matchAll(/["'](?:contentUrl|file|src|source|hls|hlsUrl|hls_url|stream|streamUrl|stream_url|videoUrl|video_url|videoSrc|manifest|manifestUrl|playbackUrl|mp4|m3u8)["']\s*:\s*["']([^"']+)["']/gi)) push(m[1], 85);
+  for (const m of html.matchAll(/(?:file|src|source|hls|stream|videoUrl)\s*:\s*["']([^"']+\.(?:m3u8|mp4|webm)[^"']*)["']/gi)) push(m[1], 85);
+  // Any direct stream URL in the page (including escaped/encoded forms)
+  for (const m of html.matchAll(/https?:\/\/[^\s"'<>\\]+?\.(?:m3u8|mp4|webm)(?:\?[^\s"'<>]*)?/gi)) push(m[0], /\.m3u8/i.test(m[0]) ? 80 : 70);
+  // Player iframes (embed pages usually allow framing); skip ads/trackers
   const iframes = [];
-  for (const m of html.matchAll(/<iframe[^>]+src=["']([^"']+)["']/gi)) {
-    try { iframes.push(new URL(decode(m[1]), base).href); } catch {}
+  for (const m of html.matchAll(/<iframe[^>]+(?:src|data-src|data-lazy-src)=["']([^"']+)["']/gi)) {
+    try {
+      const abs = new URL(decode(m[1]), base).href;
+      if (!/googlesyndication|doubleclick|google\.com\/recaptcha|facebook\.com|platform\.twitter|analytics/i.test(abs)) iframes.push(abs);
+    } catch {}
   }
   const media = found
-    .filter(f => /\.(m3u8|mp4|webm|mov|m4v|ogv)(\?|$)/i.test(f.url))
+    .filter(f => /\.(m3u8|mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(f.url) || /(?:m3u8|mp4)/i.test(new URL(f.url).search))
     .sort((a, b) => b.score - a.score)[0];
-  if (media) return { type: 'stream', url: media.url };
-  const player = iframes.find(s => /embed|player/i.test(s)) || iframes[0];
-  if (player) return { type: 'embed', url: player };
-  return null;
+  return { media: media ? media.url : null, iframes: [...new Set(iframes)] };
 }
 
 const resolveHits = new Map();
@@ -137,18 +169,32 @@ app.post('/api/resolve', async (req, res) => {
     const embed = embedFor(u);
     if (embed) return res.json({ type: 'embed', src: embed });
     if (isDirectMedia(u)) return res.json({ type: 'stream', src: proxyUrl(u.href), direct: u.href });
-    const page = await safeFetch(u.href, { headers: { Accept: 'text/html,application/xhtml+xml' } });
-    const ctype = page.headers.get('content-type') || '';
-    if (/video|mpegurl|octet-stream/i.test(ctype))
+    const page = await fetchPage(u.href);
+    if (/video|mpegurl|octet-stream/i.test(page.ctype))
       return res.json({ type: 'stream', src: proxyUrl(page.finalUrl), direct: page.finalUrl });
-    const html = (await page.text()).slice(0, 3_000_000);
-    const found = extractFromHtml(html, page.finalUrl);
-    if (!found) return res.status(422).json({
+    const found = extractFromHtml(page.html, page.finalUrl);
+    if (found.media)
+      return res.json({ type: 'stream', src: proxyUrl(found.media, page.finalUrl), direct: found.media });
+    // The film often lives one level down, inside a player iframe.
+    const players = found.iframes.filter(x => /embed|player|video|watch/i.test(x)).concat(found.iframes);
+    for (const frame of [...new Set(players)].slice(0, 3)) {
+      try {
+        const inner = await fetchPage(frame, page.finalUrl);
+        if (/video|mpegurl/i.test(inner.ctype))
+          return res.json({ type: 'stream', src: proxyUrl(inner.finalUrl, page.finalUrl), direct: inner.finalUrl });
+        const innerFound = extractFromHtml(inner.html, inner.finalUrl);
+        if (innerFound.media)
+          return res.json({ type: 'stream', src: proxyUrl(innerFound.media, inner.finalUrl), direct: innerFound.media });
+      } catch { /* fall through to embedding the player itself */ }
+    }
+    const player = players[0];
+    if (player) return res.json({ type: 'embed', src: player });
+    if ([401, 403, 429, 503].includes(page.status)) return res.status(422).json({
+      error: `Website-kani wuu xannibay server-ka qolka (${page.status}), markaa filmkiisa halkan lagama soo qaadi karo. Isku day link film oo toos ah (mp4/m3u8), YouTube, ama isticmaal Wadaag shaashad.`
+    });
+    return res.status(422).json({
       error: 'Website-kani stream film oo toos ah ma soo bandhigin, gudaha qolkanana laguma furi karo. Isku day link film oo toos ah (mp4/m3u8), YouTube, ama isticmaal Wadaag shaashad.'
     });
-    if (found.type === 'stream')
-      return res.json({ type: 'stream', src: proxyUrl(found.url, page.finalUrl), direct: found.url });
-    return res.json({ type: 'embed', src: found.url });
   } catch (e) {
     return res.status(422).json({ error: e.message || 'Link-ga lama furi karin.' });
   }

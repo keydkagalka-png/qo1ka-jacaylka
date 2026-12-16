@@ -577,13 +577,21 @@ def scan_image(img_bytes):
         label, bias = "🟢 SUPPORT AGTEEDA", "SUG — SELL halkan waa khatar, rejection ama breakout sug"
     else:
         label, bias = "⚪ BARTAMAHA — NO TRADE", "SUG — qiimuhu saqaf iyo dhul midna ma taaban"
+    # big simple action so Mohammed can tell them apart at a glance:
+    # BUY = green arrow UP, SELL = red arrow DOWN, SUG = yellow pause.
+    if label.startswith("🚀 BREAKOUT KOR") or "REJECTION — SUPPORT" in label:
+        action, action_color = "BUY", (40, 220, 120)
+    elif label.startswith("🚀 BREAKOUT HOOS") or "REJECTION — RESISTANCE" in label:
+        action, action_color = "SELL", (255, 60, 60)
+    else:
+        action, action_color = "SUG", (255, 210, 80)
     # ---- annotate: header strip + lines on the original screenshot ----
     def font(size):
         try:
             return ImageFont.load_default(size=size)
         except TypeError:
             return ImageFont.load_default()
-    header = max(150, int(W * 0.19))
+    header = max(210, int(W * 0.27))
     out = Image.new("RGB", (W, H + header), (13, 20, 38))
     out.paste(img, (0, header))
     d = ImageDraw.Draw(out)
@@ -591,6 +599,32 @@ def scan_image(img_bytes):
            fill=(255, 210, 80))
     d.text((24, 18 + int(W * 0.075)), label.encode("ascii", "ignore").decode().strip(" -"), font=font(int(W * 0.058)),
            fill=(255, 255, 255))
+    # big arrow on the right of the header
+    ax = int(W * 0.80)          # arrow centre x
+    atop, abot = int(header * 0.06), int(header * 0.62)
+    aw = int(W * 0.085)         # half width of arrow head
+    sw_ = int(W * 0.038)        # half width of shaft
+    amid = (atop + abot) // 2
+    if action == "BUY":         # green arrow pointing UP
+        d.polygon([(ax, atop), (ax + aw, amid), (ax + sw_, amid),
+                   (ax + sw_, abot), (ax - sw_, abot), (ax - sw_, amid),
+                   (ax - aw, amid)], fill=action_color,
+                  outline=(255, 255, 255), width=5)
+    elif action == "SELL":      # red arrow pointing DOWN
+        d.polygon([(ax, abot), (ax + aw, amid), (ax + sw_, amid),
+                   (ax + sw_, atop), (ax - sw_, atop), (ax - sw_, amid),
+                   (ax - aw, amid)], fill=action_color,
+                  outline=(255, 255, 255), width=5)
+    else:                       # SUG: yellow pause bars, no arrow
+        bw = int(W * 0.035)
+        for bx in (ax - bw - 12, ax + 12):
+            d.rounded_rectangle([bx, atop + 10, bx + bw, abot - 10],
+                                radius=12, fill=action_color,
+                                outline=(255, 255, 255), width=4)
+    af = font(int(W * 0.075))
+    abb = d.textbbox((0, 0), action, font=af)
+    d.text((ax - (abb[2] - abb[0]) / 2, abot + 8), action, font=af,
+           fill=action_color, stroke_width=2, stroke_fill=(0, 0, 0))
     def map_y(sy):  # small-crop y -> output y
         return header + y0 + sy / scale
     for sy, color, text in ((res_y, (255, 60, 60), "RESISTANCE  SAQAF"),
@@ -609,10 +643,20 @@ def scan_image(img_bytes):
     rad = max(45, int(W * 0.075))
     d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad],
               outline=(255, 210, 80), width=max(5, W // 160))
+    if action in ("BUY", "SELL"):
+        ay = cy - rad - int(W * 0.02) if action == "BUY" else cy + rad + int(W * 0.02)
+        ah = int(W * 0.09)
+        tip = ay - ah if action == "BUY" else ay + ah
+        d.polygon([(cx, tip), (cx + int(W * 0.045), ay),
+                   (cx - int(W * 0.045), ay)], fill=action_color,
+                  outline=(255, 255, 255), width=4)
     buf = io.BytesIO()
     out.save(buf, "PNG")
+    action_line = {"BUY": "🟢⬆️ <b>BUY / CALL</b>",
+                   "SELL": "🔴⬇️ <b>SELL / PUT</b>",
+                   "SUG": "🟡⏸ <b>SUG — waxba ha gelin</b>"}[action]
     caption = (
-        f"📸 <b>SCANNER SAWIR — 1 MIN</b>\n"
+        f"📸 <b>SCANNER SAWIR — 1 MIN</b>\n{action_line}\n"
         f"<b>{label}</b>\n"
         f"Bias: <b>{bias}</b>\n\n"
         f"🔴 Resistance (saqafka): taabasho <b>{res_touch}</b> jeer • "
@@ -743,7 +787,7 @@ def health_server():
         def do_GET(self):
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b"Pocket Option Signal Bot v6.4.1 is running")
+            self.wfile.write(b"Pocket Option Signal Bot v6.4.2 is running")
         def log_message(self, *a):
             pass
     HTTPServer(("0.0.0.0", int(os.environ.get("PORT", "10000"))), H).serve_forever()

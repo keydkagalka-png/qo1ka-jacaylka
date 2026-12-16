@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Pocket Option Signal Bot v4 (Telegram) - TikTok-live style interface.
+Pocket Option Signal Bot v5 (Telegram) - TikTok-live style interface.
 
 Interface copied from what was visible on the TikTok LIVE on 2026-12-16:
 - Persistent reply-keyboard buttons:
@@ -237,7 +237,7 @@ def main_menu(chat):
                "⚠️ Signal 100% ma jiro. OTC price-ka broker-ka ayaa sameeya, "
                "kan suuqa dhabta ah wuu ka duwanaan karaa. Marka hore demo "
                "ku tijaabi, lacag dhab ah ha ku degdegin.\n"
-               "Asset kale: /assets"),
+               "Asset kale: /assets\nMartingale calculator: /martingale"),
          reply_markup=reply_kb(s["asset"]))
 
 def asset_menu(chat):
@@ -250,6 +250,40 @@ def asset_menu(chat):
     call("sendMessage", chat_id=chat,
          text="SELECT MARKET ASSET\nPOCKET OPTION OTC MARKETS",
          reply_markup=kb(rows))
+
+
+# ---------- martingale calculator ----------
+def martingale_table(base, payout_pct=92, steps=5):
+    """Rows: (step, bet, total_risk_if_all_lost, net_profit_if_win_here)."""
+    payout = payout_pct / 100
+    target = base * payout
+    rows, lost = [], 0.0
+    for i in range(1, steps + 1):
+        bet = base if i == 1 else (lost + target) / payout
+        bet = math.ceil(bet * 100) / 100
+        rows.append((i, bet, lost + bet, bet * payout - lost))
+        lost += bet
+    return rows
+
+def martingale(chat, base, payout_pct=92, steps=5):
+    rows = martingale_table(base, payout_pct, steps)
+    lines = [f"🧮 <b>MARTINGALE CALCULATOR</b>",
+             f"Base: ${base:g}  •  Payout: {payout_pct:g}%  •  Steps: {steps}", ""]
+    for i, bet, risk, profit in rows:
+        lines.append(f"Step {i}: geli <b>${bet:,.2f}</b> — guul: +${profit:,.2f} | "
+                     f"wadarta khatarta: ${risk:,.2f}")
+    total = rows[-1][2]
+    lines += ["",
+              f"⚠️ {steps} loss oo isku xiga = <b>-${total:,.2f}</b> oo dhan, "
+              f"si aad u hesho faa'iido ${base * payout_pct / 100:,.2f} ah.",
+              "Martingale loss-ka ma tirtiro — wuu dib u dhigaa, "
+              "markuu dhacana waa weyn yahay. Demo marka hore, "
+              "amount aad lumiso aad awooddo oo keliya geli.",
+              "",
+              "Amount kale: /martingale 20   (ama /martingale 20 85 4)"]
+    call("sendMessage", chat_id=chat, parse_mode="HTML",
+         text="\n".join(lines), reply_markup=reply_kb(
+             state.setdefault(chat, {"asset": "EUR/USD OTC"})["asset"]))
 
 # ---------- signal + automatic WIN/LOSS check ----------
 def check_result(chat, asset, expiry, entry, up):
@@ -336,7 +370,30 @@ def handle(update):
                 break
         if matched:
             return
-        if text in ("/assets", "assets"):
+        if not text.startswith("/") and s.pop("await", None) == "martingale_amount":
+            try:
+                martingale(chat, float(text.replace("$", "").replace(",", "")))
+            except ValueError:
+                call("sendMessage", chat_id=chat,
+                     text="Amount tiro ah qor, tusaale: 10",
+                     reply_markup=reply_kb(s["asset"]))
+        elif text.startswith("/martingale"):
+            parts = text.split()[1:]
+            try:
+                base = float(parts[0]) if parts else None
+                payout = float(parts[1]) if len(parts) > 1 else 92
+                steps = int(parts[2]) if len(parts) > 2 else 5
+            except ValueError:
+                base = None
+            if base and base > 0 and 1 <= steps <= 10 and 1 < payout <= 100:
+                martingale(chat, base, payout, steps)
+            else:
+                s["await"] = "martingale_amount"
+                call("sendMessage", chat_id=chat,
+                     text="🧮 Amount-kaaga base-ka ah qor (tusaale: 10)\n"
+                          "Payout 92%, 5 step ayaan ku xisaabinayaa.",
+                     reply_markup=reply_kb(s["asset"]))
+        elif text in ("/assets", "assets"):
             asset_menu(chat)
         else:  # /start, Back, Main Menu, anything else
             main_menu(chat)
@@ -357,7 +414,7 @@ def health_server():
         def do_GET(self):
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b"Pocket Option Signal Bot v4 is running")
+            self.wfile.write(b"Pocket Option Signal Bot v5 is running")
         def log_message(self, *a):
             pass
     HTTPServer(("0.0.0.0", int(os.environ.get("PORT", "10000"))), H).serve_forever()
@@ -367,7 +424,7 @@ if __name__ == "__main__":
         raise SystemExit("Set TELEGRAM_BOT_TOKEN first (from @BotFather).")
     if os.environ.get("PORT"):
         threading.Thread(target=health_server, daemon=True).start()
-    print("Bot v4 running (TikTok-style, reversal engine, REAL live market data).")
+    print("Bot v5 running (TikTok-style, reversal engine + martingale calculator).")
     offset = 0
     while True:
         try:

@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """
-Pocket Option Signal Bot v5 (Telegram) - TikTok-live style interface.
+Pocket Option Signal Bot v6 (Telegram) - VinceAlgoEdge live style.
 
-Interface copied from what was visible on the TikTok LIVE on 2026-12-16:
-- Persistent reply-keyboard buttons:
-    12 SEC 🟢 EUR/USD OTC
-    8 SEC 🟢 EUR/USD OTC
-    5 SEC 🟢 EUR/USD OTC
+Interface copied from Mohammed's screenshot of the @vincealgoedge TikTok
+LIVE on 2026-12-16 18:47 (Asia/Qatar):
+- Persistent reply-keyboard buttons (red dot, AUD/USD default):
+    12 SEC 🔴 AUD/USD OTC
+    8 SEC 🔴 AUD/USD OTC
+    5 SEC 🔴 AUD/USD OTC
     Back | Main Menu
-- Signal = big CALL (green, bull) / PUT (red, bear) graphic, then a
-  purple pill line: "🟣 12 SEC 🟢 EUR/USD OTC • HH:MM:SS"
+- Signal = roaring-bear graphic, CALL with a big green up-arrow and $
+  signs, PUT with a big red down-arrow, then a separate pill message:
+  "5 SEC 🔴 AUD/USD OTC" followed by entry/breakdown details.
+- The trading screen in that screenshot was Quotex ("QT Real", blue
+  "AI TRADING" button between BUY/SELL), balance $23,108.33, amount 60,
+  payout +92%. That AI button belongs to the platform, not the bot.
 
 What is real here:
 - Prices/candles are REAL live data (Yahoo Finance forex/gold, Coinbase
@@ -26,7 +31,7 @@ What nobody can promise:
   disagree, this bot says NO TRADE instead of guessing.
 - Binary options are high risk. Test on demo first.
 """
-import io, json, math, os, threading, time, urllib.request, urllib.parse, uuid
+import io, json, math, os, re, threading, time, urllib.request, urllib.parse, uuid
 from datetime import datetime, timezone, timedelta
 
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
@@ -70,8 +75,10 @@ def send_photo(chat, png_bytes, caption):
     """sendPhoto with an in-memory PNG (multipart, stdlib only)."""
     boundary = uuid.uuid4().hex
     parts = []
-    for name, value in (("chat_id", str(chat)), ("caption", caption),
-                        ("parse_mode", "HTML")):
+    fields = [("chat_id", str(chat))]
+    if caption:
+        fields += [("caption", caption), ("parse_mode", "HTML")]
+    for name, value in fields:
         parts.append(f"--{boundary}\r\nContent-Disposition: form-data; "
                      f'name="{name}"\r\n\r\n{value}\r\n'.encode())
     parts.append(f"--{boundary}\r\nContent-Disposition: form-data; "
@@ -87,7 +94,7 @@ def send_photo(chat, png_bytes, caption):
 
 def reply_kb(asset):
     """Persistent keyboard exactly like the TikTok live."""
-    return {"keyboard": [[{"text": f"{e} SEC 🟢 {asset}"}]
+    return {"keyboard": [[{"text": f"{e} SEC 🔴 {asset}"}]
                          for e in TIKTOK_EXPIRIES] +
             [[{"text": "Back"}, {"text": "Main Menu"}]],
             "resize_keyboard": True, "is_persistent": True}
@@ -177,61 +184,83 @@ def analyse(asset):
 
 # ---------- CALL / PUT graphic (like the TikTok live) ----------
 def signal_image(up, asset, expiry, closes):
-    """Big CALL/bull or PUT/bear graphic as PNG bytes. Needs Pillow."""
+    """Roaring-bear CALL/PUT graphic like the @vincealgoedge live screenshot:
+    CALL = bear + big green up-arrow + green $ signs (word at top),
+    PUT  = bear + big red down-arrow + red $ signs (word at bottom),
+    on a light mint background. Needs Pillow."""
     from PIL import Image, ImageDraw, ImageFont
     W, H = 900, 900
-    main = (0, 200, 90) if up else (230, 40, 60)
-    dark = (4, 26, 14) if up else (30, 5, 10)
-    img = Image.new("RGB", (W, H), (8, 8, 14))
+    main = (0, 190, 80) if up else (225, 30, 45)
+    fur = (70, 78, 88) if up else (96, 70, 66)
+    fur_dark = (38, 44, 52) if up else (56, 38, 36)
+    img = Image.new("RGB", (W, H), (196, 226, 198))  # mint, like the live
     d = ImageDraw.Draw(img, "RGBA")
-    for y in range(H):  # vertical gradient
+    for y in range(H):  # soft vertical gradient
         t = y / H
         d.line([(0, y), (W, y)],
-               fill=tuple(int(dark[i] + (8-dark[i])*t) for i in range(3)))
-    # real recent candles as background chart
-    tail = closes[-28:]
-    lo, hi = min(tail), max(tail)
-    span = (hi-lo) or 1e-9
-    for i in range(1, len(tail)):
-        x = 60 + i * (W-120) / len(tail)
-        y1 = 640 - (tail[i-1]-lo)/span * 420
-        y2 = 640 - (tail[i]-lo)/span * 420
-        col = (0, 200, 90, 110) if tail[i] >= tail[i-1] else (230, 40, 60, 110)
-        d.line([(x, y1), (x, y2)], fill=col, width=14)
-    # big arrow
-    if up:
-        d.polygon([(450, 90), (640, 320), (530, 320), (530, 520),
-                   (370, 520), (370, 320), (260, 320)], fill=main)
-    else:
-        d.polygon([(450, 520), (640, 290), (530, 290), (530, 90),
-                   (370, 90), (370, 290), (260, 290)], fill=main)
+               fill=(int(210-40*t), int(235-35*t), int(205-30*t)))
     def font(size):
         try:
             return ImageFont.load_default(size=size)
         except TypeError:
             return ImageFont.load_default()
+    # big arrow behind the bear (left/up for CALL, right/down for PUT)
+    if up:
+        d.polygon([(215, 120), (365, 330), (285, 330), (285, 640),
+                   (145, 640), (145, 330), (65, 330)], fill=main)
+    else:
+        d.polygon([(685, 780), (835, 570), (755, 570), (755, 260),
+                   (615, 260), (615, 570), (535, 570)], fill=main)
+    # $ signs around the bear
+    for x, y, size in ((110, 190, 90), (740, 250, 80), (150, 560, 70),
+                       (760, 520, 90), (90, 380, 60), (790, 390, 60)):
+        d.text((x, y), "$", font=font(size), fill=main,
+               stroke_width=2, stroke_fill=(255, 255, 255))
+    cx, cy = 450, 450
+    # ears
+    for ex in (cx-190, cx+190):
+        d.ellipse([ex-85, cy-265, ex+85, cy-95], fill=fur_dark)
+        d.ellipse([ex-45, cy-225, ex+45, cy-135], fill=fur)
+    # head
+    d.ellipse([cx-265, cy-250, cx+265, cy+270], fill=fur)
+    d.ellipse([cx-265, cy-250, cx+265, cy+270], outline=fur_dark, width=10)
+    # angry brows + eyes
+    d.line([(cx-185, cy-120), (cx-60, cy-75)], fill=fur_dark, width=26)
+    d.line([(cx+185, cy-120), (cx+60, cy-75)], fill=fur_dark, width=26)
+    for ex in (cx-120, cx+120):
+        d.ellipse([ex-34, cy-80, ex+34, cy-12], fill=(255, 255, 255))
+        d.ellipse([ex-16, cy-62, ex+16, cy-30], fill=(10, 10, 10))
+    # muzzle + nose
+    d.ellipse([cx-150, cy+10, cx+150, cy+230], fill=(205, 190, 175))
+    d.ellipse([cx-62, cy+18, cx+62, cy+92], fill=(25, 25, 30))
+    # roaring open mouth, tongue, teeth
+    d.ellipse([cx-115, cy+95, cx+115, cy+245], fill=(90, 8, 18))
+    tongue = (0, 190, 80) if up else (235, 60, 80)
+    d.ellipse([cx-70, cy+165, cx+70, cy+245], fill=tongue)
+    for i, tx in enumerate(range(cx-95, cx+80, 44)):  # top fangs
+        d.polygon([(tx, cy+105), (tx+36, cy+105), (tx+18, cy+165)],
+                  fill=(255, 255, 255))
+    for tx in (cx-80, cx+45):  # bottom fangs
+        d.polygon([(tx, cy+240), (tx+36, cy+240), (tx+18, cy+185)],
+                  fill=(255, 255, 255))
     word = "CALL" if up else "PUT"
-    animal = "BULL" if up else "BEAR"
-    for text, size, y, fill in ((word, 190, 540, (255, 255, 255)),
-                                (animal, 64, 740, main),
-                                (f"{expiry} SEC  •  {asset}", 52, 815,
-                                 (200, 160, 255))):
-        f = font(size)
-        box = d.textbbox((0, 0), text, font=f)
-        d.text(((W-(box[2]-box[0]))/2, y), text, font=f, fill=fill,
-               stroke_width=3, stroke_fill=(0, 0, 0))
+    wy = 35 if up else H-215
+    f = font(175)
+    box = d.textbbox((0, 0), word, font=f)
+    d.text(((W-(box[2]-box[0]))/2, wy), word, font=f,
+           fill=(255, 255, 255), stroke_width=6, stroke_fill=main)
     buf = io.BytesIO()
     img.save(buf, "PNG")
     return buf.getvalue()
 
 # ---------- menus ----------
 def main_menu(chat):
-    s = state.setdefault(chat, {"asset": "EUR/USD OTC", "expiry": 12})
+    s = state.setdefault(chat, {"asset": "AUD/USD OTC", "expiry": 12})
     rec = record.get(chat, {"win": 0, "loss": 0})
     total = rec["win"] + rec["loss"]
     rate = f"\nRecord: {rec['win']} WIN / {rec['loss']} LOSS" if total else ""
     call("sendMessage", chat_id=chat, parse_mode="HTML",
-         text=("📈 <b>POCKET OPTION SIGNAL</b>\n"
+         text=("📈 <b>AI TRADING SIGNAL</b>\n"
                "Hoos ka dooro waqtiga — signal-ku isla markiiba wuu soo baxayaa:"
                f"{rate}\n\n"
                "⚠️ Signal 100% ma jiro. OTC price-ka broker-ka ayaa sameeya, "
@@ -242,10 +271,10 @@ def main_menu(chat):
 
 def asset_menu(chat):
     names = list(ASSETS)
-    rows = [[(f"🟢 {a}", f"asset:{a}"), (f"🟢 {b}", f"asset:{b}")]
+    rows = [[(f"🔴 {a}", f"asset:{a}"), (f"🔴 {b}", f"asset:{b}")]
             for a, b in zip(names[::2], names[1::2])]
     if len(names) % 2:
-        rows.append([(f"🟢 {names[-1]}", f"asset:{names[-1]}")])
+        rows.append([(f"🔴 {names[-1]}", f"asset:{names[-1]}")])
     rows.append([("⬅️ Back", "main")])
     call("sendMessage", chat_id=chat,
          text="SELECT MARKET ASSET\nPOCKET OPTION OTC MARKETS",
@@ -283,7 +312,7 @@ def martingale(chat, base, payout_pct=92, steps=5):
               "Amount kale: /martingale 20   (ama /martingale 20 85 4)"]
     call("sendMessage", chat_id=chat, parse_mode="HTML",
          text="\n".join(lines), reply_markup=reply_kb(
-             state.setdefault(chat, {"asset": "EUR/USD OTC"})["asset"]))
+             state.setdefault(chat, {"asset": "AUD/USD OTC"})["asset"]))
 
 # ---------- signal + automatic WIN/LOSS check ----------
 def check_result(chat, asset, expiry, entry, up):
@@ -322,7 +351,7 @@ def signal(chat, asset, expiry):
         f"{'🟢' if b else '🔴'} {n}: {v}" for n, v, b in result["rows"])
     if result["agree"] < 4 or result["margin"] < 2:
         call("sendMessage", chat_id=chat, parse_mode="HTML",
-             text=(f"⚪ <b>NO TRADE</b>\n🟣 {expiry} SEC 🟢 {asset} • {now}\n"
+             text=(f"⚪ <b>NO TRADE</b>\n{expiry} SEC 🔴 {asset} • {now}\n"
                    f"Setup-ku waa daciif (CALL {result['call_score']} / "
                    f"PUT {result['put_score']}) — signal daciif ah lacag ha "
                    "gelin. Sug 1-2 daqiiqo, mar kale taabo.\n\n"
@@ -330,7 +359,7 @@ def signal(chat, asset, expiry):
              reply_markup=reply_kb(asset))
         return
     up = result["up"]
-    caption = (f"🟣 <b>{expiry} SEC 🟢 {asset} • {now}</b>\n"
+    caption = (f"<b>{expiry} SEC 🔴 {asset}</b> • {now}\n"
                f"{'🟢 CALL / BUY ⬆️' if up else '🔴 PUT / SELL ⬇️'} — "
                f"entry NOW, price {result['price']:.5f}\n"
                f"Reversal score: CALL {result['call_score']} / PUT {result['put_score']} "
@@ -338,17 +367,13 @@ def signal(chat, asset, expiry):
                f"⏳ {expiry} sec kadib WIN/LOSS waan kuu soo sheegayaa. "
                "⚠️ Guul ballanqaad ma aha.")
     try:
-        send_photo(chat, signal_image(up, asset, expiry, result["closes"]),
-                   caption)
+        send_photo(chat, signal_image(up, asset, expiry, result["closes"]), "")
     except Exception:  # Pillow missing / photo failed -> text graphic
         call("sendMessage", chat_id=chat, parse_mode="HTML",
-             text=(f"{'🐂🟢⬆️ <b>CALL</b>' if up else '🐻🔴⬇️ <b>PUT</b>'}\n"
-                   + caption),
-             reply_markup=reply_kb(asset))
-    else:
-        # restore the persistent keyboard under the photo
-        call("sendMessage", chat_id=chat, text="👇",
-             reply_markup=reply_kb(asset))
+             text=f"{'🐻🟢⬆️ <b>CALL</b>' if up else '🐻🔴⬇️ <b>PUT</b>'}")
+    # pill line + details under the graphic, keyboard restored (like the live)
+    call("sendMessage", chat_id=chat, parse_mode="HTML", text=caption,
+         reply_markup=reply_kb(asset))
     threading.Thread(target=check_result,
                      args=(chat, asset, expiry, result["price"], up),
                      daemon=True).start()
@@ -357,12 +382,12 @@ def handle(update):
     if "message" in update:
         chat = update["message"]["chat"]["id"]
         text = (update["message"].get("text") or "").strip()
-        s = state.setdefault(chat, {"asset": "EUR/USD OTC", "expiry": 12})
-        # TikTok-style button: "12 SEC 🟢 EUR/USD OTC"
+        s = state.setdefault(chat, {"asset": "AUD/USD OTC", "expiry": 12})
+        # TikTok-style button: "12 SEC 🔴 AUD/USD OTC" (🟢 = old v3-v5)
         matched = False
         for e in TIKTOK_EXPIRIES:
             if text.startswith(f"{e} SEC"):
-                asset = text.split("🟢")[-1].strip()
+                asset = re.split("🔴|🟢", text)[-1].strip()
                 if asset not in ASSETS:
                     asset = s["asset"]
                 signal(chat, asset, e)
@@ -401,7 +426,7 @@ def handle(update):
         q = update["callback_query"]
         chat, data = q["message"]["chat"]["id"], q.get("data", "")
         call("answerCallbackQuery", callback_query_id=q["id"])
-        s = state.setdefault(chat, {"asset": "EUR/USD OTC", "expiry": 12})
+        s = state.setdefault(chat, {"asset": "AUD/USD OTC", "expiry": 12})
         if data.startswith("asset:"):
             s["asset"] = data[6:]
             main_menu(chat)
@@ -414,7 +439,7 @@ def health_server():
         def do_GET(self):
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b"Pocket Option Signal Bot v5 is running")
+            self.wfile.write(b"Pocket Option Signal Bot v6 is running")
         def log_message(self, *a):
             pass
     HTTPServer(("0.0.0.0", int(os.environ.get("PORT", "10000"))), H).serve_forever()
@@ -424,7 +449,7 @@ if __name__ == "__main__":
         raise SystemExit("Set TELEGRAM_BOT_TOKEN first (from @BotFather).")
     if os.environ.get("PORT"):
         threading.Thread(target=health_server, daemon=True).start()
-    print("Bot v5 running (TikTok-style, reversal engine + martingale calculator).")
+    print("Bot v6 running (VinceAlgoEdge style AUD/USD, reversal engine + martingale).")
     offset = 0
     while True:
         try:

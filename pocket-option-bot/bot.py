@@ -73,7 +73,7 @@ def fetch_closes(asset):
     source, symbol = ASSETS[asset]
     if source == "yahoo":
         url = ("https://query1.finance.yahoo.com/v8/finance/chart/"
-               f"{urllib.parse.quote(symbol)}?interval=1m&range=1d")
+               f"{urllib.parse.quote(symbol)}?interval=1m&range=5d")
         result = http_json(url)["chart"]["result"][0]
         closes = [c for c in result["indicators"]["quote"][0]["close"] if c]
         return closes[-120:], "Yahoo Finance (real market)"

@@ -271,7 +271,7 @@ def main_menu(chat):
                "⚠️ Signal 100% ma jiro. OTC price-ka broker-ka ayaa sameeya, "
                "kan suuqa dhabta ah wuu ka duwanaan karaa. Marka hore demo "
                "ku tijaabi, lacag dhab ah ha ku degdegin.\n"
-               "Asset kale: /assets\nMartingale calculator: /martingale"),
+               "Asset kale: /assets\nSignal xoog leh raadi (27 asset): /scan\nMartingale calculator: /martingale"),
          reply_markup=reply_kb(s["asset"]))
 
 def asset_menu(chat):
@@ -317,6 +317,47 @@ def martingale(chat, base, payout_pct=92, steps=5):
               "Amount kale: /martingale 20   (ama /martingale 20 85 4)"]
     call("sendMessage", chat_id=chat, parse_mode="HTML",
          text="\n".join(lines), reply_markup=reply_kb(
+             state.setdefault(chat, {"asset": "AUD/USD OTC"})["asset"]))
+
+
+# ---------- /scan: strongest setups across all 27 assets, in numbers ----------
+def scan(chat):
+    """Rank every asset by score so Mohammed sees strong vs weak numerically.
+    Strong = agree>=5 and margin>=3 (same filter as signal())."""
+    from concurrent.futures import ThreadPoolExecutor
+    call("sendMessage", chat_id=chat,
+         text="🔎 27 asset ayaan scan-gareynayaa... 10-20 ilbiriqsi sug.")
+    def one(asset):
+        try:
+            r = analyse(asset)
+            return (r["agree"], r["margin"], asset, r)
+        except Exception:
+            return None
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        rows = [x for x in ex.map(one, list(ASSETS)) if x]
+    rows.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    lines = ["📊 <b>SCAN — signal xoog leh vs daciif (tiro ahaan)</b>",
+             "Xoog leh = score <b>5+</b> iyo farqi <b>3+</b>. "
+             "Inta kale waa NO TRADE.", ""]
+    for agree, margin, asset, r in rows[:8]:
+        strong = agree >= 5 and margin >= 3
+        lines.append(
+            f"{'🟢 <b>XOOG LEH</b>' if strong else '⚪ daciif'} "
+            f"{'CALL ⬆️' if r['up'] else 'PUT ⬇️'} <b>{asset}</b> — "
+            f"CALL {r['call_score']} / PUT {r['put_score']} "
+            f"(score {agree}, farqi {margin})")
+    strong_n = sum(1 for a, m, _, _ in rows if a >= 5 and m >= 3)
+    lines += ["", f"27 asset: <b>{strong_n} xoog leh</b>, "
+              f"{len(rows)-strong_n} daciif (NO TRADE)."]
+    if strong_n:
+        lines.append("/assets ka dooro asset-ka xoogga leh, kadib "
+                     "12/8/5 SEC taabo. ⚠️ Xoog leh = guul ballanqaad ma aha.")
+    else:
+        lines.append("Hadda signal xoog leh ma jiro — sug 1-2 daqiiqo, "
+                     "/scan mar kale dir. Lacag ha gelin setup daciif ah.")
+    call("sendMessage", chat_id=chat, parse_mode="HTML",
+         text="\n".join(lines),
+         reply_markup=reply_kb(
              state.setdefault(chat, {"asset": "AUD/USD OTC"})["asset"]))
 
 # ---------- signal + automatic WIN/LOSS check ----------
@@ -423,6 +464,8 @@ def handle(update):
                      text="🧮 Amount-kaaga base-ka ah qor (tusaale: 10)\n"
                           "Payout 92%, 5 step ayaan ku xisaabinayaa.",
                      reply_markup=reply_kb(s["asset"]))
+        elif text in ("/scan", "scan"):
+            threading.Thread(target=scan, args=(chat,), daemon=True).start()
         elif text in ("/assets", "assets"):
             asset_menu(chat)
         else:  # /start, Back, Main Menu, anything else
@@ -444,7 +487,7 @@ def health_server():
         def do_GET(self):
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b"Pocket Option Signal Bot v6.1 is running")
+            self.wfile.write(b"Pocket Option Signal Bot v6.2 is running")
         def log_message(self, *a):
             pass
     HTTPServer(("0.0.0.0", int(os.environ.get("PORT", "10000"))), H).serve_forever()
@@ -454,7 +497,7 @@ if __name__ == "__main__":
         raise SystemExit("Set TELEGRAM_BOT_TOKEN first (from @BotFather).")
     if os.environ.get("PORT"):
         threading.Thread(target=health_server, daemon=True).start()
-    print("Bot v6.1 running (VinceAlgoEdge style AUD/USD, reversal engine + martingale).")
+    print("Bot v6.2 running (VinceAlgoEdge style AUD/USD, reversal engine + martingale).")
     offset = 0
     while True:
         try:

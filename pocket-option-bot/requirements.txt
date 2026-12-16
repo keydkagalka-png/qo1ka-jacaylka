@@ -1,1 +1,1 @@
-# No external packages needed - Python standard library only.
+Pillow>=10

@@ -3,7 +3,7 @@ services:
     name: pocket-option-signal-bot
     runtime: python
     plan: free
-    buildCommand: "echo no build needed"
+    buildCommand: "pip install -r requirements.txt"
     startCommand: "python3 bot.py"
     envVars:
       - key: TELEGRAM_BOT_TOKEN

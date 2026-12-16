@@ -31,12 +31,33 @@ What nobody can promise:
   disagree, this bot says NO TRADE instead of guessing.
 - Binary options are high risk. Test on demo first.
 """
-import io, json, math, os, re, threading, time, urllib.request, urllib.parse, uuid
+import io, json, math, os, re, subprocess, sys, threading, time, urllib.request, urllib.parse, uuid
 from datetime import datetime, timezone, timedelta
 
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 API = f"https://api.telegram.org/bot{TOKEN}"
 QATAR = timezone(timedelta(hours=3))
+
+def ensure_pillow():
+    """Render build did not install requirements.txt (v6.4 photo scanner
+    hit 'No module named PIL' live), so install Pillow on first use."""
+    try:
+        import PIL  # noqa: F401
+        return True
+    except ImportError:
+        pass
+    try:
+        subprocess.check_call(
+            [sys.executable, "-m", "pip", "install", "--quiet",
+             "--disable-pip-version-check", "Pillow>=10"],
+            timeout=180)
+        import importlib
+        importlib.invalidate_caches()
+        import PIL  # noqa: F401
+        return True
+    except Exception as e:
+        print("Pillow install failed:", e)
+        return False
 
 ASSETS = {
     "EUR/USD OTC": ("yahoo", "EURUSD=X"), "GBP/USD OTC": ("yahoo", "GBPUSD=X"),
@@ -198,6 +219,7 @@ def signal_image(up, asset, expiry, closes):
     CALL = bear + big green up-arrow + green $ signs (word at top),
     PUT  = bear + big red down-arrow + red $ signs (word at bottom),
     on a light mint background. Needs Pillow."""
+    ensure_pillow()
     from PIL import Image, ImageDraw, ImageFont
     W, H = 900, 900
     main = (0, 190, 80) if up else (225, 30, 45)
@@ -445,6 +467,7 @@ def _is_red(r, g, b):
 def scan_image(img_bytes):
     """Return (annotated_png_bytes, caption_html, label). Raises ValueError
     with a Somali explanation when no candles are found."""
+    ensure_pillow()
     from PIL import Image, ImageDraw, ImageFont
     img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
     W, H = img.size
@@ -720,7 +743,7 @@ def health_server():
         def do_GET(self):
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b"Pocket Option Signal Bot v6.4 is running")
+            self.wfile.write(b"Pocket Option Signal Bot v6.4.1 is running")
         def log_message(self, *a):
             pass
     HTTPServer(("0.0.0.0", int(os.environ.get("PORT", "10000"))), H).serve_forever()
@@ -731,6 +754,7 @@ if __name__ == "__main__":
     if os.environ.get("PORT"):
         threading.Thread(target=health_server, daemon=True).start()
     print("Bot v6.4 running (signal bot + photo scanner 1 MIN).")
+    threading.Thread(target=ensure_pillow, daemon=True).start()
     offset = 0
     while True:
         try:

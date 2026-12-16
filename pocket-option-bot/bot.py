@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Pocket Option Signal Bot v6 (Telegram) - VinceAlgoEdge live style.
+Pocket Option Signal Bot v6.3 (Telegram) - VinceAlgoEdge live style.
 
 Interface copied from Mohammed's screenshot of the @vincealgoedge TikTok
 LIVE on 2026-12-16 18:47 (Asia/Qatar):
@@ -54,8 +54,12 @@ ASSETS = {
     "LTC/USD OTC": ("coinbase", "LTC-USD"), "XRP/USD OTC": ("coinbase", "XRP-USD"),
     "SOL/USD OTC": ("coinbase", "SOL-USD"), "DOGE/USD OTC": ("coinbase", "DOGE-USD"),
 }
-# Expiries shown on the TikTok live, in the same order.
-TIKTOK_EXPIRIES = [12, 8, 5]
+# Expiries: 1 MIN added 2026-12-16 at Mohammed's request, plus the
+# 12/8/5 SEC buttons from the TikTok live.
+TIKTOK_EXPIRIES = [60, 12, 8, 5]
+
+def expiry_label(e):
+    return "1 MIN" if e == 60 else f"{e} SEC"
 state = {}   # chat_id -> {"asset":..., "expiry":...}
 record = {}  # chat_id -> {"win":n, "loss":n}
 
@@ -94,7 +98,7 @@ def send_photo(chat, png_bytes, caption):
 
 def reply_kb(asset):
     """Persistent keyboard exactly like the TikTok live."""
-    return {"keyboard": [[{"text": f"{e} SEC 🔴 {asset}"}]
+    return {"keyboard": [[{"text": f"{expiry_label(e)} 🔴 {asset}"}]
                          for e in TIKTOK_EXPIRIES] +
             [[{"text": "Back"}, {"text": "Main Menu"}]],
             "resize_keyboard": True, "is_persistent": True}
@@ -351,7 +355,7 @@ def scan(chat):
               f"{len(rows)-strong_n} daciif (NO TRADE)."]
     if strong_n:
         lines.append("/assets ka dooro asset-ka xoogga leh, kadib "
-                     "12/8/5 SEC taabo. ⚠️ Xoog leh = guul ballanqaad ma aha.")
+                     "1 MIN / 12 / 8 / 5 SEC taabo. ⚠️ Xoog leh = guul ballanqaad ma aha.")
     else:
         lines.append("Hadda signal xoog leh ma jiro — sug 1-2 daqiiqo, "
                      "/scan mar kale dir. Lacag ha gelin setup daciif ah.")
@@ -373,7 +377,7 @@ def check_result(chat, asset, expiry, entry, up):
     total = rec["win"] + rec["loss"]
     call("sendMessage", chat_id=chat, parse_mode="HTML",
          text=(f"{'✅ <b>WIN</b>' if win else '❌ <b>LOSS</b>'} — {asset} "
-               f"({'CALL ⬆️' if up else 'PUT ⬇️'}, {expiry} sec)\n"
+               f"({'CALL ⬆️' if up else 'PUT ⬇️'}, {expiry_label(expiry)})\n"
                f"Entry: {entry:.5f}  →  Exit: {exit_price:.5f}\n"
                f"Record-kaaga: {rec['win']} WIN / {rec['loss']} LOSS "
                f"({rec['win']*100//total}% win rate)\n"
@@ -397,7 +401,7 @@ def signal(chat, asset, expiry):
         f"{'🟢' if b else '🔴'} {n}: {v}" for n, v, b in result["rows"])
     if result["agree"] < 5 or result["margin"] < 3:  # v6.1 stricter filter
         call("sendMessage", chat_id=chat, parse_mode="HTML",
-             text=(f"⚪ <b>NO TRADE</b>\n{expiry} SEC 🔴 {asset} • {now}\n"
+             text=(f"⚪ <b>NO TRADE</b>\n{expiry_label(expiry)} 🔴 {asset} • {now}\n"
                    f"Setup-ku waa daciif (CALL {result['call_score']} / "
                    f"PUT {result['put_score']}) — signal daciif ah lacag ha "
                    "gelin. Sug 1-2 daqiiqo, mar kale taabo.\n\n"
@@ -405,12 +409,12 @@ def signal(chat, asset, expiry):
              reply_markup=reply_kb(asset))
         return
     up = result["up"]
-    caption = (f"<b>{expiry} SEC 🔴 {asset}</b> • {now}\n"
+    caption = (f"<b>{expiry_label(expiry)} 🔴 {asset}</b> • {now}\n"
                f"{'🟢 CALL / BUY ⬆️' if up else '🔴 PUT / SELL ⬇️'} — "
                f"entry NOW, price {result['price']:.5f}\n"
                f"Reversal score: CALL {result['call_score']} / PUT {result['put_score']} "
                f"({result['source']})\n{breakdown}\n"
-               f"⏳ {expiry} sec kadib WIN/LOSS waan kuu soo sheegayaa. "
+               f"⏳ {expiry_label(expiry)} kadib WIN/LOSS waan kuu soo sheegayaa. "
                "⚠️ Guul ballanqaad ma aha.")
     try:
         send_photo(chat, signal_image(up, asset, expiry, result["closes"]), "")
@@ -432,7 +436,7 @@ def handle(update):
         # TikTok-style button: "12 SEC 🔴 AUD/USD OTC" (🟢 = old v3-v5)
         matched = False
         for e in TIKTOK_EXPIRIES:
-            if text.startswith(f"{e} SEC"):
+            if text.startswith(expiry_label(e)):
                 asset = re.split("🔴|🟢", text)[-1].strip()
                 if asset not in ASSETS:
                     asset = s["asset"]
@@ -487,7 +491,7 @@ def health_server():
         def do_GET(self):
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b"Pocket Option Signal Bot v6.2 is running")
+            self.wfile.write(b"Pocket Option Signal Bot v6.3 is running")
         def log_message(self, *a):
             pass
     HTTPServer(("0.0.0.0", int(os.environ.get("PORT", "10000"))), H).serve_forever()
@@ -497,7 +501,7 @@ if __name__ == "__main__":
         raise SystemExit("Set TELEGRAM_BOT_TOKEN first (from @BotFather).")
     if os.environ.get("PORT"):
         threading.Thread(target=health_server, daemon=True).start()
-    print("Bot v6.2 running (VinceAlgoEdge style AUD/USD, reversal engine + martingale).")
+    print("Bot v6.3 running (VinceAlgoEdge style AUD/USD, reversal engine + martingale).")
     offset = 0
     while True:
         try:

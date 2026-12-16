@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Pocket Option Signal Bot v6.3 (Telegram) - VinceAlgoEdge live style.
+Pocket Option Signal Bot v6.4 (Telegram) - VinceAlgoEdge live style.
 
 Interface copied from Mohammed's screenshot of the @vincealgoedge TikTok
 LIVE on 2026-12-16 18:47 (Asia/Qatar):
@@ -100,7 +100,8 @@ def reply_kb(asset):
     """Persistent keyboard exactly like the TikTok live."""
     return {"keyboard": [[{"text": f"{expiry_label(e)} 🔴 {asset}"}]
                          for e in TIKTOK_EXPIRIES] +
-            [[{"text": "Back"}, {"text": "Main Menu"}]],
+            [[{"text": "📸 SCANNER SAWIR 1 MIN"}],
+             [{"text": "Back"}, {"text": "Main Menu"}]],
             "resize_keyboard": True, "is_persistent": True}
 
 def kb(rows):
@@ -275,7 +276,7 @@ def main_menu(chat):
                "⚠️ Signal 100% ma jiro. OTC price-ka broker-ka ayaa sameeya, "
                "kan suuqa dhabta ah wuu ka duwanaan karaa. Marka hore demo "
                "ku tijaabi, lacag dhab ah ha ku degdegin.\n"
-               "Asset kale: /assets\nSignal xoog leh raadi (27 asset): /scan\nMartingale calculator: /martingale"),
+               "📸 Sawir chart ii soo dir — scanner-ku wuxuu kuu sheegayaa Resistance / Support / Rejection / Breakout (1 MIN)\nAsset kale: /assets\nSignal xoog leh raadi (27 asset): /scan\nMartingale calculator: /martingale"),
          reply_markup=reply_kb(s["asset"]))
 
 def asset_menu(chat):
@@ -428,9 +429,235 @@ def signal(chat, asset, expiry):
                      args=(chat, asset, expiry, result["price"], up),
                      daemon=True).start()
 
+# ---------- 📸 SCANNER SAWIR (v6.4, 2026-12-16) ----------
+# Mohammed sends a chart screenshot; bot finds green/red candles in the
+# image, marks Resistance (saqafka) + Support (dhulka), and classifies the
+# last candle for 1 MIN: REJECTION / BREAKOUT / AT RESISTANCE /
+# AT SUPPORT / BARTAMAHA (NO TRADE). This is image reading, not a live
+# feed: it can only see what the screenshot shows, so it is approximate
+# and never a guaranteed signal. Demo first.
+def _is_green(r, g, b):
+    return g > 110 and g > r + 45 and g > b + 25
+
+def _is_red(r, g, b):
+    return r > 140 and r > g + 55 and r > b + 35
+
+def scan_image(img_bytes):
+    """Return (annotated_png_bytes, caption_html, label). Raises ValueError
+    with a Somali explanation when no candles are found."""
+    from PIL import Image, ImageDraw, ImageFont
+    img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    W, H = img.size
+    # Full phone screenshot: chart is roughly the upper-middle band and the
+    # price labels sit on the right. Cropped chart: use the whole image.
+    if H / max(W, 1) > 1.6:
+        x0, x1, y0, y1 = 0, int(W * 0.84), int(H * 0.26), int(H * 0.475)
+    else:
+        x0, x1, y0, y1 = 0, W, 0, H
+    crop = img.crop((x0, y0, x1, y1))
+    scale = 720 / crop.width
+    small = crop.resize((720, max(50, int(crop.height * scale))))
+    sw, sh = small.size
+    px = small.load()
+    bad_rows = set()
+    for y in range(sh):  # wide solid UI bars are not candles
+        n = sum(1 for x in range(0, sw, 3)
+                if _is_green(*px[x, y]) or _is_red(*px[x, y]))
+        if n > sw / 3 * 0.35:
+            bad_rows.add(y)
+    NB = 48
+    bins = []
+    for i in range(NB):
+        bx0, bx1 = i * sw // NB, (i + 1) * sw // NB
+        greens, reds = [], []
+        for x in range(bx0, bx1):
+            for y in range(sh):
+                if y in bad_rows:
+                    continue
+                r, g, b = px[x, y]
+                if _is_green(r, g, b):
+                    greens.append(y)
+                elif _is_red(r, g, b):
+                    reds.append(y)
+        ys = greens + reds
+        if len(ys) < 12:
+            bins.append(None)
+        else:
+            bins.append({"hi": min(ys), "lo": max(ys),
+                         "green": len(greens), "red": len(reds),
+                         "mid": (min(ys) + max(ys)) / 2})
+    filled = [b for b in bins if b]
+    if len(filled) < 10:
+        raise ValueError("candle-yo cagaar/casaan ah sawirka kama helin")
+    top = min(b["hi"] for b in filled)
+    bottom = max(b["lo"] for b in filled)
+    rng = max(bottom - top, 1)
+    # current candle = last filled bins; prior structure = the rest
+    last_idx = max(i for i, b in enumerate(bins) if b)
+    cur = [bins[i] for i in range(max(0, last_idx - 2), last_idx + 1) if bins[i]]
+    prior = [(i, bins[i]) for i in range(0, max(0, last_idx - 2)) if bins[i]]
+    if len(prior) < 8:
+        raise ValueError("candle-yo ku filan ma muuqdaan, screenshot weyn soo dir")
+    # swing highs / lows in prior structure (local extremes, window +-2)
+    seq = [b for _, b in prior]
+    peaks, troughs = [], []
+    for i, b in enumerate(seq):
+        win = seq[max(0, i - 2):i + 3]
+        if b["hi"] < min(w["hi"] for j, w in enumerate(win)
+                         if max(0, i - 2) + j != i) - 0.01 * rng:
+            peaks.append(b["hi"])
+        if b["lo"] > max(w["lo"] for j, w in enumerate(win)
+                         if max(0, i - 2) + j != i) + 0.01 * rng:
+            troughs.append(b["lo"])
+    def cluster(points, want_top):
+        """Cluster swing points; return (y, touches) of best level."""
+        if not points:
+            return (top if want_top else bottom), 1
+        tol = 0.055 * rng
+        best = None
+        for p in points:
+            grp = [q for q in points if abs(q - p) <= tol]
+            score = (len(grp), -p if want_top else p)
+            if best is None or score > best[0]:
+                best = (score, sum(grp) / len(grp), len(grp))
+        return best[1], best[2]
+    res_y, res_touch = cluster(peaks, True)
+    sup_y, sup_touch = cluster(troughs, False)
+    if sup_y - res_y < 0.25 * rng:  # levels too close: fall back to extremes
+        res_y, sup_y = top, bottom
+    cur_hi = min(b["hi"] for b in cur)
+    cur_lo = max(b["lo"] for b in cur)
+    recent = [bins[i] for i in range(max(0, last_idx - 5), last_idx + 1)
+              if bins[i]]
+    recent_hi = min(b["hi"] for b in recent)
+    recent_lo = max(b["lo"] for b in recent)
+    green_n = sum(b["green"] for b in cur)
+    red_n = sum(b["red"] for b in cur)
+    is_green = green_n >= red_n
+    # close estimate: green candle closes near its high, red near its low
+    close_y = cur_hi + (0.15 if is_green else 0.85) * (cur_lo - cur_hi)
+    dist_r = (close_y - res_y) / rng   # >0 means below resistance
+    dist_s = (sup_y - close_y) / rng   # >0 means above support
+    upper_wick = (close_y - cur_hi) / rng
+    lower_wick = (cur_lo - close_y) / rng
+    if close_y < res_y - 0.03 * rng and is_green:
+        label, bias = "🚀 BREAKOUT KOR", "CALL / BUY ⬆️ (sug candle-ku inuu ka sarreeyo ku xirmo)"
+    elif close_y > sup_y + 0.03 * rng and not is_green:
+        label, bias = "🚀 BREAKOUT HOOS", "PUT / SELL ⬇️ (sug candle-ku inuu ka hooseeyo ku xirmo)"
+    elif recent_hi <= res_y + 0.05 * rng and 0.06 < dist_r < 0.40 and dist_r < dist_s and (not is_green or upper_wick > 0.10):
+        label, bias = "🔴 REJECTION — RESISTANCE", "PUT / SELL ⬇️ bias (saqafka ayaa diiday)"
+    elif recent_lo >= sup_y - 0.05 * rng and 0.06 < dist_s < 0.40 and dist_s < dist_r and (is_green or lower_wick > 0.10):
+        label, bias = "🟢 REJECTION — SUPPORT", "CALL / BUY ⬆️ bias (dhulka ayaa soo tuuray)"
+    elif dist_r < 0.12:
+        label, bias = "🔴 RESISTANCE AGTEEDA", "SUG — BUY halkan waa khatar, rejection ama breakout sug"
+    elif dist_s < 0.12:
+        label, bias = "🟢 SUPPORT AGTEEDA", "SUG — SELL halkan waa khatar, rejection ama breakout sug"
+    else:
+        label, bias = "⚪ BARTAMAHA — NO TRADE", "SUG — qiimuhu saqaf iyo dhul midna ma taaban"
+    # ---- annotate: header strip + lines on the original screenshot ----
+    def font(size):
+        try:
+            return ImageFont.load_default(size=size)
+        except TypeError:
+            return ImageFont.load_default()
+    header = max(150, int(W * 0.19))
+    out = Image.new("RGB", (W, H + header), (13, 20, 38))
+    out.paste(img, (0, header))
+    d = ImageDraw.Draw(out)
+    d.text((24, 18), "SCANNER SAWIR - 1 MIN", font=font(int(W * 0.052)),
+           fill=(255, 210, 80))
+    d.text((24, 18 + int(W * 0.075)), label.encode("ascii", "ignore").decode().strip(" -"), font=font(int(W * 0.058)),
+           fill=(255, 255, 255))
+    def map_y(sy):  # small-crop y -> output y
+        return header + y0 + sy / scale
+    for sy, color, text in ((res_y, (255, 60, 60), "RESISTANCE  SAQAF"),
+                            (sup_y, (40, 220, 120), "SUPPORT  DHUL")):
+        yy = map_y(sy)
+        for x in range(0, x1 - 30, 46):
+            d.line([(x, yy), (x + 28, yy)], fill=color, width=max(4, W // 180))
+        f = font(int(W * 0.040))
+        bb = d.textbbox((18, yy - int(W * 0.055)), text, font=f)
+        d.rounded_rectangle([bb[0] - 12, bb[1] - 8, bb[2] + 12, bb[3] + 8],
+                            radius=16, fill=(0, 0, 0), outline=color, width=4)
+        d.text((18, yy - int(W * 0.055)), text, font=f, fill=color)
+    # circle the current candle
+    cx = x0 + (last_idx + 0.5) * (x1 - x0) / NB
+    cy = map_y((cur_hi + cur_lo) / 2)
+    rad = max(45, int(W * 0.075))
+    d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad],
+              outline=(255, 210, 80), width=max(5, W // 160))
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    caption = (
+        f"📸 <b>SCANNER SAWIR — 1 MIN</b>\n"
+        f"<b>{label}</b>\n"
+        f"Bias: <b>{bias}</b>\n\n"
+        f"🔴 Resistance (saqafka): taabasho <b>{res_touch}</b> jeer • "
+        f"qiimuhu wuxuu ka fog yahay <b>{abs(dist_r) * 100:.0f}%</b>\n"
+        f"🟢 Support (dhulka): taabasho <b>{sup_touch}</b> jeer • "
+        f"qiimuhu wuxuu ka fog yahay <b>{abs(dist_s) * 100:.0f}%</b>\n"
+        f"Candle-ka ugu dambeeya: {'🟢 cagaar' if is_green else '🔴 casaan'}\n\n"
+        "⚠️ Scanner-ku sawirkaaga oo keliya ayuu akhriyaa — waa qiyaas, "
+        "signal 100% ma aha. Marka hore demo ku tijaabi. "
+        "Sawir kale soo dir mar kasta oo aad rabto scan cusub.")
+    return buf.getvalue(), caption, label
+
+def scan_photo(chat, photo_sizes):
+    """Download the largest photo Mohammed sent, scan it, reply annotated."""
+    call("sendMessage", chat_id=chat,
+         text="📸 Sawirka waan helay — scanner-ku wuu shaqeynayaa, sug...")
+    try:
+        file_id = photo_sizes[-1]["file_id"]
+        info = call("getFile", file_id=file_id)
+        path = info["result"]["file_path"]
+        req = urllib.request.Request(
+            f"https://api.telegram.org/file/bot{TOKEN}/{path}",
+            headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=35) as r:
+            data = r.read()
+        png, caption, _label = scan_image(data)
+        send_photo(chat, png, caption)
+        call("sendMessage", chat_id=chat,
+             text="Sawir kale soo dir si aad scan cusub u hesho, ama hoos "
+                  "ka dooro signal-ka caadiga ah 👇",
+             reply_markup=reply_kb(
+                 state.setdefault(chat, {"asset": "AUD/USD OTC"})["asset"]))
+    except ValueError as e:
+        call("sendMessage", chat_id=chat, parse_mode="HTML",
+             text=(f"⚠️ Scanner-ku sawirkan ma akhrin karin: {e}.\n"
+                   "Screenshot cad soo dir oo muujinaya: magaca asset-ka, "
+                   "candle-yada oo dhan, iyo qiimaha dhinaca midig."),
+             reply_markup=reply_kb(
+                 state.setdefault(chat, {"asset": "AUD/USD OTC"})["asset"]))
+    except Exception as e:
+        call("sendMessage", chat_id=chat,
+             text=f"⚠️ Scanner error: {e}\nMar kale sawirka soo dir.",
+             reply_markup=reply_kb(
+                 state.setdefault(chat, {"asset": "AUD/USD OTC"})["asset"]))
+
+def scanner_help(chat):
+    call("sendMessage", chat_id=chat, parse_mode="HTML",
+         text=("📸 <b>SCANNER SAWIR — 1 MIN</b>\n\n"
+               "1. Pocket Option ka qaad screenshot chart-ka (M1)\n"
+               "2. Sawirka halkan ii soo dir 📎\n"
+               "3. Scanner-ku wuxuu kuu soo celinayaa sawir calaamadaysan:\n"
+               "   🔴 Resistance (saqafka)\n"
+               "   🟢 Support (dhulka)\n"
+               "   🚀 Breakout / 🔴🟢 Rejection / ⚪ NO TRADE\n"
+               "   + bias-ka 1 MIN (CALL, PUT ama SUG)\n\n"
+               "⚠️ Waa akhris sawir — qiyaas, 100% ma aha. Demo marka hore."),
+         reply_markup=reply_kb(
+             state.setdefault(chat, {"asset": "AUD/USD OTC"})["asset"]))
+
+
 def handle(update):
     if "message" in update:
         chat = update["message"]["chat"]["id"]
+        if update["message"].get("photo"):
+            threading.Thread(target=scan_photo,
+                             args=(chat, update["message"]["photo"]),
+                             daemon=True).start()
+            return
         text = (update["message"].get("text") or "").strip()
         s = state.setdefault(chat, {"asset": "AUD/USD OTC", "expiry": 12})
         # TikTok-style button: "12 SEC 🔴 AUD/USD OTC" (🟢 = old v3-v5)
@@ -468,6 +695,8 @@ def handle(update):
                      text="🧮 Amount-kaaga base-ka ah qor (tusaale: 10)\n"
                           "Payout 92%, 5 step ayaan ku xisaabinayaa.",
                      reply_markup=reply_kb(s["asset"]))
+        elif text.startswith("📸") or text in ("/scanner", "scanner"):
+            scanner_help(chat)
         elif text in ("/scan", "scan"):
             threading.Thread(target=scan, args=(chat,), daemon=True).start()
         elif text in ("/assets", "assets"):
@@ -491,7 +720,7 @@ def health_server():
         def do_GET(self):
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b"Pocket Option Signal Bot v6.3 is running")
+            self.wfile.write(b"Pocket Option Signal Bot v6.4 is running")
         def log_message(self, *a):
             pass
     HTTPServer(("0.0.0.0", int(os.environ.get("PORT", "10000"))), H).serve_forever()
@@ -501,7 +730,7 @@ if __name__ == "__main__":
         raise SystemExit("Set TELEGRAM_BOT_TOKEN first (from @BotFather).")
     if os.environ.get("PORT"):
         threading.Thread(target=health_server, daemon=True).start()
-    print("Bot v6.3 running (VinceAlgoEdge style AUD/USD, reversal engine + martingale).")
+    print("Bot v6.4 running (signal bot + photo scanner 1 MIN).")
     offset = 0
     while True:
         try:

@@ -151,6 +151,11 @@ def analyse(asset):
     # (next-candle direction): old trend-following votes won ~47.5% on
     # EUR/USD; this oversold/overbought reversal score won ~56%.
     # That is a backtest, not a promise - 5-12s OTC is still mostly noise.
+    # v6.1 (2026-12-16): stricter NO TRADE filter (agree>=5, margin>=3).
+    # 5-day 1m backtest next-candle: EUR/USD 56.1%->56.4% (n=799),
+    # AUD/USD 50.6%->52.6% (n=642), GBP/USD 50.4%->51.0% (n=1496).
+    # Payout 92% needs >52.1% just to break even. Still NOT 100% - no
+    # backend can know a broker-generated OTC price 5 seconds ahead.
     call_score = put_score = 0
     if stoch < 10: call_score += 2
     elif stoch < 20: call_score += 1
@@ -349,7 +354,7 @@ def signal(chat, asset, expiry):
     now = datetime.now(QATAR).strftime("%H:%M:%S")
     breakdown = "\n".join(
         f"{'🟢' if b else '🔴'} {n}: {v}" for n, v, b in result["rows"])
-    if result["agree"] < 4 or result["margin"] < 2:
+    if result["agree"] < 5 or result["margin"] < 3:  # v6.1 stricter filter
         call("sendMessage", chat_id=chat, parse_mode="HTML",
              text=(f"⚪ <b>NO TRADE</b>\n{expiry} SEC 🔴 {asset} • {now}\n"
                    f"Setup-ku waa daciif (CALL {result['call_score']} / "
@@ -439,7 +444,7 @@ def health_server():
         def do_GET(self):
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b"Pocket Option Signal Bot v6 is running")
+            self.wfile.write(b"Pocket Option Signal Bot v6.1 is running")
         def log_message(self, *a):
             pass
     HTTPServer(("0.0.0.0", int(os.environ.get("PORT", "10000"))), H).serve_forever()
@@ -449,7 +454,7 @@ if __name__ == "__main__":
         raise SystemExit("Set TELEGRAM_BOT_TOKEN first (from @BotFather).")
     if os.environ.get("PORT"):
         threading.Thread(target=health_server, daemon=True).start()
-    print("Bot v6 running (VinceAlgoEdge style AUD/USD, reversal engine + martingale).")
+    print("Bot v6.1 running (VinceAlgoEdge style AUD/USD, reversal engine + martingale).")
     offset = 0
     while True:
         try:

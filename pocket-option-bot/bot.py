@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Pocket Option Signal Bot v6.5.2 (Telegram) - VinceAlgoEdge live style.
+Pocket Option Signal Bot v6.5.3 (Telegram) - VinceAlgoEdge live style.
 
 Interface copied from Mohammed's screenshot of the @vincealgoedge TikTok
 LIVE on 2026-12-16 18:47 (Asia/Qatar):
@@ -343,7 +343,7 @@ def signal_image(up, asset, expiry, closes):
     return buf.getvalue()
 
 
-# ---------- 🟣 META SCANNER mini app (v6.5.2, 2026-12-23) ----------
+# ---------- 🟣 META SCANNER mini app (v6.5.3, 2026-12-23) ----------
 # Interface/flow copied from Mohammed's screenshot of the "Meta BOT /
 # Meta Trading" Telegram mini app (AED/CNY OTC, S5, 8 analysis stages).
 # The other bot's hidden backend/server data cannot be cloned and is NOT
@@ -353,7 +353,10 @@ def signal_image(up, asset, expiry, closes):
 # are not proof of accuracy. No signal is guaranteed, Pocket Option OTC
 # prices are broker-generated and can differ from these real prices,
 # weak setups return NO TRADE, and demo testing comes first.
-MINI_APP_URL = "https://pocket-option-signal-bot-5trw.onrender.com/app"
+# v6.5.3: cache-busted URL — Telegram WebView was serving a stale page
+# that would not open on Mohammed's phone; old buttons in old messages
+# still point at the unversioned URL, so /start must be sent again.
+MINI_APP_URL = "https://pocket-option-signal-bot-5trw.onrender.com/app?v=653"
 META_STAGES = [
     ("Wavelet", "Multi-resolution decomposition"),
     ("Kalman", "State-space filter"),
@@ -588,7 +591,7 @@ MINI_APP_HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Meta Trading</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script defer src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
 body{background:#070b1d;color:#fff;min-height:100vh;padding:14px 14px 92px}
@@ -702,8 +705,11 @@ bot-kaaga oo muuqaalkiisu la mid yahay. Guul ballanqaad ma aha — demo marka ho
 <button class="tab" data-tab="help"><span>?</span>Help</button></nav>
 
 <script>
-const tg = window.Telegram && window.Telegram.WebApp;
-if (tg) { tg.ready(); tg.expand(); }
+// Page must render even if telegram.org is slow/blocked: the Telegram
+// script is deferred and only used for ready()/expand() when present.
+function initTelegram(){ try { const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg) { tg.ready(); tg.expand(); } } catch(e) {} }
+initTelegram(); window.addEventListener('load', initTelegram);
 const STAGES = [["Wavelet","Multi-resolution decomposition"],["Kalman","State-space filter"],
 ["PACF","Partial autocorrelation"],["GARCH(1,1)","Conditional variance"],
 ["CUSUM","Regime change points"],["MAD","Robust noise estimate"],
@@ -1356,7 +1362,10 @@ def health_server():
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control",
+                                 "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Expires", "0")
             self.end_headers()
             self.wfile.write(data)
         def _json(self, code, obj):
@@ -1367,7 +1376,7 @@ def health_server():
                 q = {k: v[0] for k, v in
                      urllib.parse.parse_qs(parsed.query).items()}
                 if parsed.path in ("/", "/health"):
-                    self._send(200, "Pocket Option Signal Bot v6.5.2 is running",
+                    self._send(200, "Pocket Option Signal Bot v6.5.3 is running",
                                "text/plain; charset=utf-8")
                 elif parsed.path == "/app":
                     self._send(200, mini_app_html(),
@@ -1418,7 +1427,7 @@ if __name__ == "__main__":
         raise SystemExit("Set TELEGRAM_BOT_TOKEN first (from @BotFather).")
     if os.environ.get("PORT"):
         threading.Thread(target=health_server, daemon=True).start()
-    print("Bot v6.5.2 running (signal bot + photo scanner + Meta mini app).")
+    print("Bot v6.5.3 running (signal bot + photo scanner + Meta mini app).")
     threading.Thread(target=ensure_pillow, daemon=True).start()
     offset = 0
     while True:

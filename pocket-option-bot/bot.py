@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Pocket Option Signal Bot v6.5.1 (Telegram) - VinceAlgoEdge live style.
+Pocket Option Signal Bot v6.5.2 (Telegram) - VinceAlgoEdge live style.
 
 Interface copied from Mohammed's screenshot of the @vincealgoedge TikTok
 LIVE on 2026-12-16 18:47 (Asia/Qatar):
@@ -343,7 +343,7 @@ def signal_image(up, asset, expiry, closes):
     return buf.getvalue()
 
 
-# ---------- 🟣 META SCANNER mini app (v6.5.1, 2026-12-23) ----------
+# ---------- 🟣 META SCANNER mini app (v6.5.2, 2026-12-23) ----------
 # Interface/flow copied from Mohammed's screenshot of the "Meta BOT /
 # Meta Trading" Telegram mini app (AED/CNY OTC, S5, 8 analysis stages).
 # The other bot's hidden backend/server data cannot be cloned and is NOT
@@ -658,11 +658,11 @@ h1{text-align:center;font-size:21px;margin-top:8px}.sub{text-align:center;color:
   <circle cx="85" cy="65" r="10" fill="#fff"/><circle cx="55" cy="42" r="6" fill="#fff"/>
   <circle cx="118" cy="48" r="5" fill="#fff"/><circle cx="104" cy="94" r="6" fill="#fff"/>
  </svg></div>
- <h1 id="headline">Preparing your signal</h1><div class="sub">Analysis stages</div>
+ <h1 id="headline">Meta Scanner ready</h1><div class="sub" id="headlineSub">Diyaar — SCAN taabo</div>
  <div class="session"><span>◉ Session</span><b>Pacific · Sydney · New York</b></div>
  <div class="stages" id="stages"></div>
- <div class="searching"><div><b id="searchTitle">Searching for a suitable entry</b>
- <small id="searchSub">Waiting for server data</small></div><div class="pulse"></div></div>
+ <div class="searching"><div><b id="searchTitle">Ready — tap SCAN</b>
+ <small id="searchSub">Diyaar — SCAN taabo, server data waa diyaar</small></div><div class="pulse"></div></div>
  <button id="scanBtn">▶ SCAN</button>
  <div id="error"></div>
  <div id="result"></div>
@@ -747,6 +747,7 @@ async function scan(){
   btn.disabled = true; btn.textContent = '⏳ SCANNING…';
   err.style.display = 'none'; res.style.display = 'none'; drawStages();
   document.getElementById('headline').textContent = 'Preparing your signal';
+  document.getElementById('headlineSub').textContent = 'Analysis stages';
   document.getElementById('searchTitle').textContent = 'Searching for a suitable entry';
   document.getElementById('searchSub').textContent = 'Waiting for server data';
   const cards = [...stagesEl.children];
@@ -758,7 +759,8 @@ async function scan(){
       cards[i].classList.remove('active'); cards[i].classList.add('done');
     }
     const d = await fetchP;
-    document.getElementById('searchTitle').textContent = 'Entry analysis complete';
+    document.getElementById('searchTitle').textContent =
+      d.direction === 'NO TRADE' ? 'NO TRADE — entry ma habboona' : 'Signal ready — ' + d.direction;
     document.getElementById('searchSub').textContent = d.timestamp + ' (Qatar)';
     showResult(d);
   } catch (e) {
@@ -768,7 +770,7 @@ async function scan(){
     document.getElementById('searchTitle').textContent = 'Data lama helin';
     document.getElementById('searchSub').textContent = 'SCAN mar kale taabo';
   }
-  btn.disabled = false; btn.textContent = '▶ SCAN'; scanning = false;
+  btn.disabled = false; btn.textContent = '▶ SCAN AGAIN'; scanning = false;
 }
 function showResult(d){
   const res = document.getElementById('result');
@@ -1365,7 +1367,7 @@ def health_server():
                 q = {k: v[0] for k, v in
                      urllib.parse.parse_qs(parsed.query).items()}
                 if parsed.path in ("/", "/health"):
-                    self._send(200, "Pocket Option Signal Bot v6.5.1 is running",
+                    self._send(200, "Pocket Option Signal Bot v6.5.2 is running",
                                "text/plain; charset=utf-8")
                 elif parsed.path == "/app":
                     self._send(200, mini_app_html(),
@@ -1416,7 +1418,7 @@ if __name__ == "__main__":
         raise SystemExit("Set TELEGRAM_BOT_TOKEN first (from @BotFather).")
     if os.environ.get("PORT"):
         threading.Thread(target=health_server, daemon=True).start()
-    print("Bot v6.5.1 running (signal bot + photo scanner + Meta mini app).")
+    print("Bot v6.5.2 running (signal bot + photo scanner + Meta mini app).")
     threading.Thread(target=ensure_pillow, daemon=True).start()
     offset = 0
     while True:

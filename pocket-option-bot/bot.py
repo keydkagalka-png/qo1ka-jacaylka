@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Pocket Option Signal Bot v6.5 (Telegram) - VinceAlgoEdge live style.
+Pocket Option Signal Bot v6.5.1 (Telegram) - VinceAlgoEdge live style.
 
 Interface copied from Mohammed's screenshot of the @vincealgoedge TikTok
 LIVE on 2026-12-16 18:47 (Asia/Qatar):
@@ -268,7 +268,7 @@ def analyse(asset):
     return {"up": up, "agree": agree, "margin": margin,
             "call_score": call_score, "put_score": put_score,
             "price": closes[-1], "rows": rows, "source": source,
-            "closes": closes}
+            "closes": closes, "movement60": movement_gate(closes, 60)}
 
 # ---------- CALL / PUT graphic (like the TikTok live) ----------
 def signal_image(up, asset, expiry, closes):
@@ -343,7 +343,7 @@ def signal_image(up, asset, expiry, closes):
     return buf.getvalue()
 
 
-# ---------- 🟣 META SCANNER mini app (v6.5, 2026-12-23) ----------
+# ---------- 🟣 META SCANNER mini app (v6.5.1, 2026-12-23) ----------
 # Interface/flow copied from Mohammed's screenshot of the "Meta BOT /
 # Meta Trading" Telegram mini app (AED/CNY OTC, S5, 8 analysis stages).
 # The other bot's hidden backend/server data cannot be cloned and is NOT
@@ -379,19 +379,63 @@ def _median(vals):
     n = len(s)
     return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
 
-def _vote(z):
-    """Normalized metric -> integer vote -2..2 (0 = no clear edge)."""
-    if z >= 1.2:
+def _vote(z, raw=None, floor=0.0):
+    """Normalized metric -> vote -2..2. v6.5.1: thresholds raised and an
+    absolute-movement floor added per stage, so microscopic moves on a
+    flat/steppy feed (Mohammed's AED/CNY test: trend +0.007% voted CALL)
+    vote 0 instead of producing a unanimous-looking 7/0."""
+    if raw is not None and abs(raw) < floor:
+        return 0
+    if z >= 1.6:
         return 2
-    if z >= 0.45:
+    if z >= 0.9:
         return 1
-    if z <= -1.2:
+    if z <= -1.6:
         return -2
-    if z <= -0.45:
+    if z <= -0.9:
         return -1
     return 0
 
-def meta_analyse(asset):
+def movement_gate(closes, expiry=60):
+    """Freshness/movement gate (v6.5.1). Mohammed's phone test
+    2026-12-23: AED/CNY S5 CALL 7/0, entry == exit exactly, counted
+    LOSS, repeated 6 times with no win. Root cause: pegged/steppy
+    1-minute Yahoo closes barely move (range10 0.022%, sd 0.006%/min,
+    12 of last 30 returns exactly zero), so a 5-second expiry cannot
+    move and every rescan repeats the same candle. If recent movement
+    is below the floor for the expiry, the only honest answer is
+    NO TRADE. Floors: seconds expiries need range10 >= 0.04% and
+    sd60 >= 0.012%/min; 1 MIN needs range10 >= 0.025% and
+    sd60 >= 0.008%/min; 2+ unchanged closes in a row is flat at any
+    expiry. Returns dict with the numbers shown to the user."""
+    rets = [(closes[i] / closes[i - 1] - 1) * 100
+            for i in range(1, len(closes))]
+    unchanged = 0
+    for i in range(len(closes) - 1, 0, -1):
+        if closes[i] == closes[i - 1]:
+            unchanged += 1
+        else:
+            break
+    last10 = closes[-10:]
+    range10 = (max(last10) / min(last10) - 1) * 100 if min(last10) else 0.0
+    sd60 = _sd(rets[-60:])
+    move10 = (closes[-1] / closes[-11] - 1) * 100 if len(closes) > 10 else 0.0
+    if expiry >= 60:
+        range_floor, sd_floor = 0.025, 0.008
+    else:
+        range_floor, sd_floor = 0.04, 0.012
+    flat = (unchanged >= 2 or range10 < range_floor or sd60 < sd_floor)
+    return {"flat": flat, "unchanged_candles": unchanged,
+            "range10_pct": round(range10, 4), "sd60_pct": round(sd60, 4),
+            "move10_pct": round(move10, 4),
+            "range_floor_pct": range_floor, "sd_floor_pct": sd_floor}
+
+def _round_price(price):
+    return round(price, 6) if abs(price) < 100 else round(price, 2)
+
+_meta_last = {}   # (asset, expiry, entry, minute) -> result (dup guard)
+
+def meta_analyse(asset, expiry=60):
     """8-stage Meta-style scan on real candles. Returns dict with
     direction CALL/PUT/NO TRADE, numeric scores and per-stage votes.
     Strong = winning score >=5 and margin >=3 (same spirit as v6.1)."""
@@ -407,7 +451,7 @@ def meta_analyse(asset):
     #    against fine-scale detail noise (mean |return|).
     trend = (_mean(closes[-8:]) / _mean(closes[-16:-8]) - 1) * 100
     detail = _mean([abs(r) for r in rets[-16:]]) or 1e-9
-    stages.append((trend / (detail * 2), f"trend {trend:+.3f}%"))
+    stages.append((trend / (detail * 2), f"trend {trend:+.3f}%", trend, 0.02))
 
     # 2 Kalman: alpha-beta state filter level+velocity on closes;
     #    velocity per candle normalized by return volatility.
@@ -418,7 +462,7 @@ def meta_analyse(asset):
         level = pred + 0.35 * resid
         vel = vel + 0.08 * resid
     vel_pct = vel / closes[-1] * 100
-    stages.append((vel_pct / (sd * 0.6), f"slope {vel_pct:+.4f}%/candle"))
+    stages.append((vel_pct / (sd * 0.6), f"slope {vel_pct:+.4f}%/candle", vel_pct, 0.005))
 
     # 3 PACF: lag-1 partial autocorrelation of returns; predicted next
     #    return = pacf1 * last return.
@@ -428,7 +472,7 @@ def meta_analyse(asset):
     pacf1 = sum((r[i] - rm) * (r[i - 1] - rm)
                 for i in range(1, len(r))) / denom
     pred_next = pacf1 * rets[-1]
-    stages.append((pred_next / (sd * 0.5), f"PACF1 {pacf1:+.2f}"))
+    stages.append((pred_next / (sd * 0.5), f"PACF1 {pacf1:+.2f}", pred_next, 0.01))
 
     # 4 GARCH(1,1)-style conditional variance: recent drift counts
     #    less when conditional volatility is far above its long run.
@@ -439,17 +483,17 @@ def meta_analyse(asset):
     vol_ratio = math.sqrt(var / long_var) if long_var else 1.0
     drift = _mean(rets[-10:])
     stages.append(((drift / (sd / math.sqrt(10))) / max(vol_ratio, 0.6),
-                   f"cond. vol x{vol_ratio:.2f}"))
+                   f"cond. vol x{vol_ratio:.2f}", drift, 0.004))
 
     # 5 CUSUM: cumulative standardized returns; a persistent regime
     #    drift ends far from zero.
     cusum = sum(x / sd for x in rets[-30:]) / math.sqrt(30)
-    stages.append((cusum, f"CUSUM {cusum:+.2f}σ"))
+    stages.append((cusum, f"CUSUM {cusum:+.2f}σ", cusum, 1.0))
 
     # 6 MAD: robust noise estimate; 5-candle move vs typical noise.
     mad = _median([abs(x - _median(rets[-40:])) for x in rets[-40:]]) or 1e-9
     move5 = (closes[-1] / closes[-6] - 1) * 100
-    stages.append((move5 / (mad * 4), f"move {move5:+.3f}% / MAD {mad:.3f}%"))
+    stages.append((move5 / (mad * 4), f"move {move5:+.3f}% / MAD {mad:.3f}%", move5, 0.03))
 
     # 7 EWMA: exponentially weighted recent returns (recent = heavier),
     #    scaled by EWMA volatility.
@@ -458,7 +502,7 @@ def meta_analyse(asset):
         ewma_r = 0.25 * x + 0.75 * ewma_r
         ewma_v = 0.10 * x * x + 0.90 * ewma_v
     stages.append((ewma_r / (math.sqrt(ewma_v) * 0.35),
-                   f"EWMA {ewma_r:+.4f}%"))
+                   f"EWMA {ewma_r:+.4f}%", ewma_r, 0.01))
 
     # 8 MTF: slope agreement across 1m / 5m / 15m resampled closes.
     def slope_pct(step, bars):
@@ -467,11 +511,11 @@ def meta_analyse(asset):
             return 0.0
         return (pts[-1] / pts[0] - 1) * 100
     mtf = (slope_pct(1, 10) + slope_pct(5, 8) + slope_pct(15, 6)) / 3
-    stages.append((mtf / (sd * 2.5), f"MTF slope {mtf:+.3f}%"))
+    stages.append((mtf / (sd * 2.5), f"MTF slope {mtf:+.3f}%", mtf, 0.04))
 
     stage_rows, call_score, put_score = [], 0, 0
-    for (name, subtitle), (z, value) in zip(META_STAGES, stages):
-        v = _vote(z)
+    for (name, subtitle), (z, value, raw, floor) in zip(META_STAGES, stages):
+        v = _vote(z, raw, floor)
         if v > 0:
             call_score += v
         elif v < 0:
@@ -482,32 +526,55 @@ def meta_analyse(asset):
                                    "PUT" if v < 0 else "—"})
     agree = max(call_score, put_score)
     margin = abs(call_score - put_score)
-    if agree >= 5 and margin >= 3:
+    gate = movement_gate(closes, expiry)
+    if gate["flat"]:
+        direction = "NO TRADE"
+        reason = ("Qiimuhu ma dhaqaaqayo — NO TRADE. "
+                  f"Range 10 candle: {gate['range10_pct']:.4f}% "
+                  f"(ugu yaraan {gate['range_floor_pct']:.3f}% loo baahan yahay), "
+                  f"sd {gate['sd60_pct']:.4f}%/min, "
+                  f"{gate['unchanged_candles']} candle oo isku mid ah. "
+                  "Asset dhaqaaqaya dooro (tusaale BTC/USD) ama 1 MIN sug.")
+    elif agree >= 5 and margin >= 3:
         direction = "CALL" if call_score > put_score else "PUT"
+        reason = ""
     else:
         direction = "NO TRADE"
-    total = call_score + put_score
-    return {
-        "asset": asset, "direction": direction,
+        reason = ("Setup-ku waa daciif — NO TRADE. Score 5+ iyo farqi 3+ "
+                  "loo baahan yahay.")
+    entry = _round_price(closes[-1])
+    result = {
+        "asset": asset, "direction": direction, "expiry": expiry,
         "call_score": call_score, "put_score": put_score,
-        "score": agree, "margin": margin,
-        # share of stage votes, NOT a win probability
-        "confidence": round(agree * 100 / total) if total else 0,
-        "confidence_label": "stage vote share, not win probability",
+        "score": agree, "margin": margin, "reason": reason,
+        "movement": gate, "duplicate": False,
         "thresholds": "strong = score >=5 and margin >=3, else NO TRADE",
-        "entry_price": closes[-1], "source": source,
+        "entry_price": entry, "source": source,
         "stages": stage_rows,
         "timestamp": datetime.now(QATAR).strftime("%Y-%m-%d %H:%M:%S"),
         "note": ("Real-market candles; Pocket Option OTC can differ. "
                  "No signal is guaranteed - demo first."),
     }
+    # Duplicate-scan guard: same asset+expiry+entry inside the same
+    # minute is the same candle, not a new signal (that repeat loop
+    # produced Mohammed's 6 identical losses).
+    dup_key = (asset, expiry, entry, int(time.time()) // 60)
+    if dup_key in _meta_last:
+        again = dict(_meta_last[dup_key])
+        again["duplicate"] = True
+        again["reason"] = ("Candle isku mid ah — signal cusub ma aha. "
+                           "Sug candle cusub (1 daqiiqo), kadib mar kale scan.")
+        return again
+    _meta_last.clear()
+    _meta_last[dup_key] = result
+    return result
 
 def meta_menu(chat):
     """Send the inline Telegram Mini App button for the Meta scanner."""
     call("sendMessage", chat_id=chat, parse_mode="HTML",
          text=("🟣 <b>META SCANNER</b> — 8 stages: Wavelet, Kalman, PACF, "
                "GARCH(1,1), CUSUM, MAD, EWMA, MTF.\n"
-               "Asset dooro (default AED/CNY OTC), S5/S8/S12/1 MIN, "
+               "Asset dooro (default BTC/USD OTC, 1 MIN — asset dhaqaaqaya), "
                "kadib SCAN taabo. Score tiro ahaan ayuu kuu tusayaa; "
                "setup daciif ah = NO TRADE.\n"
                "⚠️ Muuqaalka oo keliya waa sidii screenshot-ka; backend-kooda "
@@ -580,8 +647,8 @@ h1{text-align:center;font-size:21px;margin-top:8px}.sub{text-align:center;color:
  <div class="assetrow">
   <select id="asset">__ASSET_OPTIONS__</select>
   <div class="expiries" id="expiries">
-   <button class="exp on" data-e="5">S5</button><button class="exp" data-e="8">S8</button>
-   <button class="exp" data-e="12">S12</button><button class="exp" data-e="60">1 MIN</button>
+   <button class="exp" data-e="5">S5</button><button class="exp" data-e="8">S8</button>
+   <button class="exp" data-e="12">S12</button><button class="exp on" data-e="60">1 MIN</button>
   </div>
  </div>
  <div class="atom"><svg width="170" height="130" viewBox="0 0 170 130">
@@ -622,7 +689,8 @@ dhabta ah wuxuuna bixiyaa vote tiro leh: Wavelet, Kalman, PACF, GARCH(1,1),
 CUSUM, MAD, EWMA, MTF.</li>
 <li>Signal xoog leh = score <b>5+</b> iyo farqi <b>3+</b>. Inta kale =
 <b>NO TRADE</b> — lacag ha gelin.</li>
-<li>Countdown-ka kadib WIN/LOSS waxaa lagu hubiyaa qiimaha suuqa dhabta ah;
+<li>Qiimuhu haddii uusan dhaqaaqayn (range yar / candle isku mid ah) = <b>NO TRADE</b> — tusaale AED/CNY oo flat ah. Asset dhaqaaqaya dooro, 1 MIN-na waa ka fiican yahay S5.</li>
+<li>Countdown-ka kadib WIN/LOSS/DRAW waxaa lagu hubiyaa qiimaha suuqa dhabta ah; entry = exit waa <b>DRAW (barbaro)</b>, LOSS ma aha;
 OTC-ga broker-ku wuu ka duwanaan karaa.</li>
 <li>Backend-ka bot-kii screenshot-ka lama koobi karo; kan waa engine-ka
 bot-kaaga oo muuqaalkiisu la mid yahay. Guul ballanqaad ma aha — demo marka hore.</li>
@@ -640,17 +708,19 @@ const STAGES = [["Wavelet","Multi-resolution decomposition"],["Kalman","State-sp
 ["PACF","Partial autocorrelation"],["GARCH(1,1)","Conditional variance"],
 ["CUSUM","Regime change points"],["MAD","Robust noise estimate"],
 ["EWMA","Volatility weighting"],["MTF","Cross-scale coherence"]];
-let expiry = 5, scanning = false;
+let expiry = 60, scanning = false;
 let history = [];
 try { history = JSON.parse(localStorage.getItem('metaScannerHistory') || '[]'); } catch(e) { history = []; }
 function renderHistory(){
   const w = history.filter(h => h.result === 'WIN').length;
-  document.getElementById('record').textContent = w + ' WIN / ' + (history.length - w) + ' LOSS' +
-    (history.length ? ' (' + Math.round(w * 100 / history.length) + '% of ' + history.length + ' checked)' : '');
+  const l = history.filter(h => h.result === 'LOSS').length;
+  const dr = history.filter(h => h.result === 'DRAW').length;
+  document.getElementById('record').textContent = w + ' WIN / ' + l + ' LOSS / ' + dr + ' DRAW' +
+    ((w + l) ? ' (' + Math.round(w * 100 / (w + l)) + '% win, DRAW lama tirin)' : '');
   document.getElementById('history').innerHTML = history.length
     ? '<b>WIN/LOSS history</b> (real-market check; OTC wuu ka duwanaan karaa)<br>' +
-      history.slice(0, 15).map(h => `${h.result === 'WIN' ? '✅' : '❌'} ${h.time} ${h.asset} ` +
-        `${h.expiry === 60 ? '1 MIN' : 'S' + h.expiry} ${h.direction} ${h.entry} → ${h.exit}`).join('<br>')
+      history.slice(0, 15).map(h => `${h.result === 'WIN' ? '✅' : h.result === 'DRAW' ? '🤝' : '❌'} ${h.time} ${h.asset} ` +
+        `${h.expiry === 60 ? '1 MIN' : 'S' + h.expiry} ${h.direction} ${fmt(h.entry)} → ${fmt(h.exit)}`).join('<br>')
     : 'History weli ma jiro — scan samee, countdown-ka kadib WIN/LOSS halkan ayuu ku kaydsamayaa.';
 }
 renderHistory();
@@ -669,6 +739,7 @@ document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
     document.getElementById('tab-'+t).style.display = t === b.dataset.tab ? 'block' : 'none');
 });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const fmt = v => (Math.abs(v) >= 100 ? (+v).toFixed(2) : (+v).toFixed(6));
 async function scan(){
   if (scanning) return; scanning = true;
   const btn = document.getElementById('scanBtn'), err = document.getElementById('error'),
@@ -710,10 +781,11 @@ function showResult(d){
   res.innerHTML = `<div class="arrow ${cls}">${arrow}</div>
    <div class="dir ${cls}">${label}</div>
    <div class="scores">${d.asset} • ${d.expiry === 60 ? '1 MIN' : 'S' + d.expiry}<br>
-   CALL <b>${d.call_score}</b> / PUT <b>${d.put_score}</b> — score ${d.score}, farqi ${d.margin},
-   vote share ${d.confidence}%</div>
-   <div class="meta">Entry (real market): ${d.entry_price}<br>${d.source} • ${d.timestamp} Qatar<br>
-   Vote share-ku waa saamiga stage-yada, ma aha win probability. Strong = score 5+ &amp; farqi 3+, inta kale NO TRADE. OTC wuu ka duwanaan karaa.</div>
+   CALL <b>${d.call_score}</b> / PUT <b>${d.put_score}</b> — score ${d.score}, farqi ${d.margin}</div>
+   ${d.reason ? `<div class="meta" style="color:#ffd94d">${d.reason}</div>` : ''}
+   <div class="meta">Entry (real market): ${fmt(d.entry_price)}<br>${d.source} • ${d.timestamp} Qatar<br>
+   Dhaqaaqa: range10 ${d.movement.range10_pct}% • sd ${d.movement.sd60_pct}%/min • candle isku mid ah: ${d.movement.unchanged_candles}<br>
+   Strong = score 5+ &amp; farqi 3+, inta kale NO TRADE. Score-ku guul ballanqaad ma aha. OTC wuu ka duwanaan karaa.</div>
    <div class="breakdown">${d.stages.map(s =>
      `<div><span>${s.vote > 0 ? '🟢' : s.vote < 0 ? '🔴' : '⚪'} ${s.name}</span>
       <span>${s.value} • ${s.side} ${s.vote > 0 ? '+' + s.vote : s.vote}</span></div>`).join('')}</div>
@@ -729,14 +801,16 @@ async function countdown(d){
   try {
     const r = await fetch('/api/price?asset=' + encodeURIComponent(d.asset));
     const j = await r.json(); if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
-    const win = d.direction === 'CALL' ? j.price > d.entry_price : j.price < d.entry_price;
+    const result = j.price === d.entry_price ? 'DRAW'
+      : (d.direction === 'CALL' ? j.price > d.entry_price : j.price < d.entry_price) ? 'WIN' : 'LOSS';
     history.unshift({time: new Date().toLocaleTimeString(), asset: d.asset, expiry: d.expiry,
-      direction: d.direction, entry: d.entry_price, exit: j.price, result: win ? 'WIN' : 'LOSS'});
+      direction: d.direction, entry: d.entry_price, exit: j.price, result: result});
     history = history.slice(0, 50);
     try { localStorage.setItem('metaScannerHistory', JSON.stringify(history)); } catch(e) {}
     renderHistory();
-    el.innerHTML = (win ? '✅ WIN' : '❌ LOSS') + ' — entry ' + d.entry_price +
-      ' → exit ' + j.price + '<br><small>Real-market check; OTC wuu ka duwanaan karaa.</small>';
+    el.innerHTML = (result === 'WIN' ? '✅ WIN' : result === 'DRAW' ? '🤝 DRAW (barbaro)' : '❌ LOSS') +
+      ' — entry ' + fmt(d.entry_price) + ' → exit ' + fmt(j.price) +
+      '<br><small>Real-market check; OTC wuu ka duwanaan karaa. DRAW record-ka WIN/LOSS lama tiriyo.</small>';
   } catch (e) { el.textContent = '⚠️ WIN/LOSS lama hubin karin: ' + e.message; }
 }
 document.getElementById('scanBtn').onclick = scan;
@@ -745,7 +819,7 @@ document.getElementById('scanBtn').onclick = scan;
 
 def mini_app_html():
     options = "".join(
-        f'<option value="{a}"{" selected" if a == "AED/CNY OTC" else ""}>{a}</option>'
+        f'<option value="{a}"{" selected" if a == "BTC/USD OTC" else ""}>{a}</option>'
         for a in ASSETS)
     return MINI_APP_HTML.replace("__ASSET_OPTIONS__", options)
 
@@ -763,7 +837,7 @@ def main_menu(chat):
                "⚠️ Signal 100% ma jiro. OTC price-ka broker-ka ayaa sameeya, "
                "kan suuqa dhabta ah wuu ka duwanaan karaa. Marka hore demo "
                "ku tijaabi, lacag dhab ah ha ku degdegin.\n"
-               "🟣 META SCANNER: /meta (mini app, 8 stages, AED/CNY S5)\n"
+               "🟣 META SCANNER: /meta (mini app, 8 stages, default BTC 1 MIN)\n"
                "📸 Sawir chart ii soo dir — scanner-ku wuxuu kuu sheegayaa Resistance / Support / Rejection / Breakout (1 MIN)\nAsset kale: /assets\nSignal xoog leh raadi (28 asset): /scan\nMartingale calculator: /martingale"),
          reply_markup=reply_kb(s["asset"]))
     meta_menu(chat)
@@ -834,13 +908,13 @@ def scan(chat):
              "Xoog leh = score <b>5+</b> iyo farqi <b>3+</b>. "
              "Inta kale waa NO TRADE.", ""]
     for agree, margin, asset, r in rows[:8]:
-        strong = agree >= 5 and margin >= 3
+        strong = agree >= 5 and margin >= 3 and not r["movement60"]["flat"]
         lines.append(
-            f"{'🟢 <b>XOOG LEH</b>' if strong else '⚪ daciif'} "
+            f"{'🟢 <b>XOOG LEH</b>' if strong else '⚪ daciif/flat'} "
             f"{'CALL ⬆️' if r['up'] else 'PUT ⬇️'} <b>{asset}</b> — "
             f"CALL {r['call_score']} / PUT {r['put_score']} "
             f"(score {agree}, farqi {margin})")
-    strong_n = sum(1 for a, m, _, _ in rows if a >= 5 and m >= 3)
+    strong_n = sum(1 for a, m, _, r in rows if a >= 5 and m >= 3 and not r["movement60"]["flat"])
     lines += ["", f"{len(ASSETS)} asset: <b>{strong_n} xoog leh</b>, "
               f"{len(rows)-strong_n} daciif (NO TRADE)."]
     if strong_n:
@@ -861,16 +935,24 @@ def check_result(chat, asset, expiry, entry, up):
         exit_price = latest_price(asset)
     except Exception:
         return
-    win = (exit_price > entry) if up else (exit_price < entry)
-    rec = record.setdefault(chat, {"win": 0, "loss": 0})
-    rec["win" if win else "loss"] += 1
+    if exit_price == entry:
+        outcome = "draw"          # barbaro: never counted as LOSS
+    elif (exit_price > entry) if up else (exit_price < entry):
+        outcome = "win"
+    else:
+        outcome = "loss"
+    rec = record.setdefault(chat, {"win": 0, "loss": 0, "draw": 0})
+    rec[outcome] = rec.get(outcome, 0) + 1
     total = rec["win"] + rec["loss"]
+    rate = f" ({rec['win']*100//total}% win rate)" if total else ""
+    label = {"win": "✅ <b>WIN</b>", "loss": "❌ <b>LOSS</b>",
+             "draw": "🤝 <b>DRAW (barbaro)</b>"}[outcome]
     call("sendMessage", chat_id=chat, parse_mode="HTML",
-         text=(f"{'✅ <b>WIN</b>' if win else '❌ <b>LOSS</b>'} — {asset} "
+         text=(f"{label} — {asset} "
                f"({'CALL ⬆️' if up else 'PUT ⬇️'}, {expiry_label(expiry)})\n"
-               f"Entry: {entry:.5f}  →  Exit: {exit_price:.5f}\n"
-               f"Record-kaaga: {rec['win']} WIN / {rec['loss']} LOSS "
-               f"({rec['win']*100//total}% win rate)\n"
+               f"Entry: {entry:.6f}  →  Exit: {exit_price:.6f}\n"
+               f"Record-kaaga: {rec['win']} WIN / {rec['loss']} LOSS / "
+               f"{rec.get('draw', 0)} DRAW{rate}\n"
                "<i>Natiijadu waa real market price; OTC wuu ka duwanaan karaa.</i>"),
          reply_markup=reply_kb(asset))
 
@@ -889,6 +971,17 @@ def signal(chat, asset, expiry):
     now = datetime.now(QATAR).strftime("%H:%M:%S")
     breakdown = "\n".join(
         f"{'🟢' if b else '🔴'} {n}: {v}" for n, v, b in result["rows"])
+    gate = movement_gate(result["closes"], expiry)
+    if gate["flat"]:
+        call("sendMessage", chat_id=chat, parse_mode="HTML",
+             text=(f"⚪ <b>NO TRADE</b>\n{expiry_label(expiry)} 🔴 {asset} • {now}\n"
+                   "Qiimuhu ma dhaqaaqayo — "
+                   f"range10 {gate['range10_pct']:.4f}%, sd {gate['sd60_pct']:.4f}%/min, "
+                   f"{gate['unchanged_candles']} candle oo isku mid ah. "
+                   "Asset dhaqaaqaya dooro (/assets, tusaale BTC) ama 1 MIN sug.\n\n"
+                   f"{breakdown}"),
+             reply_markup=reply_kb(asset))
+        return
     if result["agree"] < 5 or result["margin"] < 3:  # v6.1 stricter filter
         call("sendMessage", chat_id=chat, parse_mode="HTML",
              text=(f"⚪ <b>NO TRADE</b>\n{expiry_label(expiry)} 🔴 {asset} • {now}\n"
@@ -1272,15 +1365,15 @@ def health_server():
                 q = {k: v[0] for k, v in
                      urllib.parse.parse_qs(parsed.query).items()}
                 if parsed.path in ("/", "/health"):
-                    self._send(200, "Pocket Option Signal Bot v6.5 is running",
+                    self._send(200, "Pocket Option Signal Bot v6.5.1 is running",
                                "text/plain; charset=utf-8")
                 elif parsed.path == "/app":
                     self._send(200, mini_app_html(),
                                "text/html; charset=utf-8")
                 elif parsed.path == "/api/signal":
-                    asset = q.get("asset", "AED/CNY OTC")
+                    asset = q.get("asset", "BTC/USD OTC")
                     try:
-                        expiry = int(q.get("expiry", "5"))
+                        expiry = int(q.get("expiry", "60"))
                     except ValueError:
                         expiry = -1
                     if asset not in ASSETS:
@@ -1289,8 +1382,7 @@ def health_server():
                         self._json(400, {"error": "expiry must be 5, 8, 12 or 60"})
                     else:
                         try:
-                            result = meta_analyse(asset)
-                            result["expiry"] = expiry
+                            result = meta_analyse(asset, expiry)
                             self._json(200, result)
                         except Exception as e:
                             self._json(502, {"error": str(e)})
@@ -1301,7 +1393,7 @@ def health_server():
                     else:
                         try:
                             self._json(200, {"asset": asset,
-                                             "price": latest_price(asset),
+                                             "price": _round_price(latest_price(asset)),
                                              "timestamp": datetime.now(QATAR).strftime("%Y-%m-%d %H:%M:%S")})
                         except Exception as e:
                             self._json(502, {"error": str(e)})
@@ -1324,7 +1416,7 @@ if __name__ == "__main__":
         raise SystemExit("Set TELEGRAM_BOT_TOKEN first (from @BotFather).")
     if os.environ.get("PORT"):
         threading.Thread(target=health_server, daemon=True).start()
-    print("Bot v6.5 running (signal bot + photo scanner + Meta mini app).")
+    print("Bot v6.5.1 running (signal bot + photo scanner + Meta mini app).")
     threading.Thread(target=ensure_pillow, daemon=True).start()
     offset = 0
     while True:

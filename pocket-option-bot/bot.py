@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Pocket Option Signal Bot v6.4 (Telegram) - VinceAlgoEdge live style.
+Pocket Option Signal Bot v6.5 (Telegram) - VinceAlgoEdge live style.
 
 Interface copied from Mohammed's screenshot of the @vincealgoedge TikTok
 LIVE on 2026-12-16 18:47 (Asia/Qatar):
@@ -63,7 +63,7 @@ ASSETS = {
     "EUR/USD OTC": ("yahoo", "EURUSD=X"), "GBP/USD OTC": ("yahoo", "GBPUSD=X"),
     "USD/JPY OTC": ("yahoo", "JPY=X"),    "EUR/GBP OTC": ("yahoo", "EURGBP=X"),
     "EUR/JPY OTC": ("yahoo", "EURJPY=X"), "GBP/JPY OTC": ("yahoo", "GBPJPY=X"),
-    "AUD/USD OTC": ("yahoo", "AUDUSD=X"), "USD/CAD OTC": ("yahoo", "CAD=X"),
+    "AUD/USD OTC": ("yahoo", "AUDUSD=X"), "AED/CNY OTC": ("yahoo", "AEDCNY=X"), "USD/CAD OTC": ("yahoo", "CAD=X"),
     "USD/CHF OTC": ("yahoo", "CHF=X"),    "NZD/USD OTC": ("yahoo", "NZDUSD=X"),
     "AUD/JPY OTC": ("yahoo", "AUDJPY=X"), "AUD/CAD OTC": ("yahoo", "AUDCAD=X"),
     "EUR/AUD OTC": ("yahoo", "EURAUD=X"), "EUR/CAD OTC": ("yahoo", "EURCAD=X"),
@@ -121,7 +121,8 @@ def reply_kb(asset):
     """Persistent keyboard exactly like the TikTok live."""
     return {"keyboard": [[{"text": f"{expiry_label(e)} 🔴 {asset}"}]
                          for e in TIKTOK_EXPIRIES] +
-            [[{"text": "📸 SCANNER SAWIR 1 MIN"}],
+            [[{"text": "🟣 META SCANNER"}],
+             [{"text": "📸 SCANNER SAWIR 1 MIN"}],
              [{"text": "Back"}, {"text": "Main Menu"}]],
             "resize_keyboard": True, "is_persistent": True}
 
@@ -285,6 +286,395 @@ def signal_image(up, asset, expiry, closes):
     img.save(buf, "PNG")
     return buf.getvalue()
 
+
+# ---------- 🟣 META SCANNER mini app (v6.5, 2026-12-23) ----------
+# Interface/flow copied from Mohammed's screenshot of the "Meta BOT /
+# Meta Trading" Telegram mini app (AED/CNY OTC, S5, 8 analysis stages).
+# The other bot's hidden backend/server data cannot be cloned and is NOT
+# used here: each stage below is a small honest calculation on real
+# 1-minute candles (Yahoo/Coinbase), contributing a numeric vote.
+# Checkmarks in the mini app only show a stage finished computing; they
+# are not proof of accuracy. No signal is guaranteed, Pocket Option OTC
+# prices are broker-generated and can differ from these real prices,
+# weak setups return NO TRADE, and demo testing comes first.
+MINI_APP_URL = "https://pocket-option-signal-bot-5trw.onrender.com/app"
+META_STAGES = [
+    ("Wavelet", "Multi-resolution decomposition"),
+    ("Kalman", "State-space filter"),
+    ("PACF", "Partial autocorrelation"),
+    ("GARCH(1,1)", "Conditional variance"),
+    ("CUSUM", "Regime change points"),
+    ("MAD", "Robust noise estimate"),
+    ("EWMA", "Volatility weighting"),
+    ("MTF", "Cross-scale coherence"),
+]
+
+def _mean(vals):
+    return sum(vals) / len(vals) if vals else 0.0
+
+def _sd(vals):
+    if len(vals) < 2:
+        return 0.0
+    m = _mean(vals)
+    return math.sqrt(sum((v - m) ** 2 for v in vals) / len(vals))
+
+def _median(vals):
+    s = sorted(vals)
+    n = len(s)
+    return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
+
+def _vote(z):
+    """Normalized metric -> integer vote -2..2 (0 = no clear edge)."""
+    if z >= 1.2:
+        return 2
+    if z >= 0.45:
+        return 1
+    if z <= -1.2:
+        return -2
+    if z <= -0.45:
+        return -1
+    return 0
+
+def meta_analyse(asset):
+    """8-stage Meta-style scan on real candles. Returns dict with
+    direction CALL/PUT/NO TRADE, numeric scores and per-stage votes.
+    Strong = winning score >=5 and margin >=3 (same spirit as v6.1)."""
+    closes, source = fetch_closes(asset)
+    if len(closes) < 40:
+        raise ValueError("not enough live candles yet (market may be closed)")
+    rets = [(closes[i] / closes[i - 1] - 1) * 100
+            for i in range(1, len(closes))]          # % returns, 1m
+    sd = _sd(rets[-60:]) or 1e-9
+    stages = []
+
+    # 1 Wavelet (Haar): coarse trend (last 8 vs previous 8 closes)
+    #    against fine-scale detail noise (mean |return|).
+    trend = (_mean(closes[-8:]) / _mean(closes[-16:-8]) - 1) * 100
+    detail = _mean([abs(r) for r in rets[-16:]]) or 1e-9
+    stages.append((trend / (detail * 2), f"trend {trend:+.3f}%"))
+
+    # 2 Kalman: alpha-beta state filter level+velocity on closes;
+    #    velocity per candle normalized by return volatility.
+    level, vel = closes[-40], 0.0
+    for c in closes[-39:]:
+        pred = level + vel
+        resid = c - pred
+        level = pred + 0.35 * resid
+        vel = vel + 0.08 * resid
+    vel_pct = vel / closes[-1] * 100
+    stages.append((vel_pct / (sd * 0.6), f"slope {vel_pct:+.4f}%/candle"))
+
+    # 3 PACF: lag-1 partial autocorrelation of returns; predicted next
+    #    return = pacf1 * last return.
+    r = rets[-40:]
+    rm = _mean(r)
+    denom = sum((x - rm) ** 2 for x in r) or 1e-12
+    pacf1 = sum((r[i] - rm) * (r[i - 1] - rm)
+                for i in range(1, len(r))) / denom
+    pred_next = pacf1 * rets[-1]
+    stages.append((pred_next / (sd * 0.5), f"PACF1 {pacf1:+.2f}"))
+
+    # 4 GARCH(1,1)-style conditional variance: recent drift counts
+    #    less when conditional volatility is far above its long run.
+    var = _sd(rets[-60:]) ** 2 or 1e-12
+    long_var = var
+    for x in rets[-40:]:
+        var = 0.05 * long_var + 0.10 * x * x + 0.85 * var
+    vol_ratio = math.sqrt(var / long_var) if long_var else 1.0
+    drift = _mean(rets[-10:])
+    stages.append(((drift / (sd / math.sqrt(10))) / max(vol_ratio, 0.6),
+                   f"cond. vol x{vol_ratio:.2f}"))
+
+    # 5 CUSUM: cumulative standardized returns; a persistent regime
+    #    drift ends far from zero.
+    cusum = sum(x / sd for x in rets[-30:]) / math.sqrt(30)
+    stages.append((cusum, f"CUSUM {cusum:+.2f}σ"))
+
+    # 6 MAD: robust noise estimate; 5-candle move vs typical noise.
+    mad = _median([abs(x - _median(rets[-40:])) for x in rets[-40:]]) or 1e-9
+    move5 = (closes[-1] / closes[-6] - 1) * 100
+    stages.append((move5 / (mad * 4), f"move {move5:+.3f}% / MAD {mad:.3f}%"))
+
+    # 7 EWMA: exponentially weighted recent returns (recent = heavier),
+    #    scaled by EWMA volatility.
+    ewma_r, ewma_v = 0.0, sd * sd
+    for x in rets[-30:]:
+        ewma_r = 0.25 * x + 0.75 * ewma_r
+        ewma_v = 0.10 * x * x + 0.90 * ewma_v
+    stages.append((ewma_r / (math.sqrt(ewma_v) * 0.35),
+                   f"EWMA {ewma_r:+.4f}%"))
+
+    # 8 MTF: slope agreement across 1m / 5m / 15m resampled closes.
+    def slope_pct(step, bars):
+        pts = closes[::step][-bars:]
+        if len(pts) < 3:
+            return 0.0
+        return (pts[-1] / pts[0] - 1) * 100
+    mtf = (slope_pct(1, 10) + slope_pct(5, 8) + slope_pct(15, 6)) / 3
+    stages.append((mtf / (sd * 2.5), f"MTF slope {mtf:+.3f}%"))
+
+    stage_rows, call_score, put_score = [], 0, 0
+    for (name, subtitle), (z, value) in zip(META_STAGES, stages):
+        v = _vote(z)
+        if v > 0:
+            call_score += v
+        elif v < 0:
+            put_score += -v
+        stage_rows.append({"name": name, "subtitle": subtitle,
+                           "value": value, "vote": v,
+                           "side": "CALL" if v > 0 else
+                                   "PUT" if v < 0 else "—"})
+    agree = max(call_score, put_score)
+    margin = abs(call_score - put_score)
+    if agree >= 5 and margin >= 3:
+        direction = "CALL" if call_score > put_score else "PUT"
+    else:
+        direction = "NO TRADE"
+    total = call_score + put_score
+    return {
+        "asset": asset, "direction": direction,
+        "call_score": call_score, "put_score": put_score,
+        "score": agree, "margin": margin,
+        # share of stage votes, NOT a win probability
+        "confidence": round(agree * 100 / total) if total else 0,
+        "entry_price": closes[-1], "source": source,
+        "stages": stage_rows,
+        "timestamp": datetime.now(QATAR).strftime("%Y-%m-%d %H:%M:%S"),
+        "note": ("Real-market candles; Pocket Option OTC can differ. "
+                 "No signal is guaranteed - demo first."),
+    }
+
+def meta_menu(chat):
+    """Send the inline Telegram Mini App button for the Meta scanner."""
+    call("sendMessage", chat_id=chat, parse_mode="HTML",
+         text=("🟣 <b>META SCANNER</b> — 8 stages: Wavelet, Kalman, PACF, "
+               "GARCH(1,1), CUSUM, MAD, EWMA, MTF.\n"
+               "Asset dooro (default AED/CNY OTC), S5/S8/S12/1 MIN, "
+               "kadib SCAN taabo. Score tiro ahaan ayuu kuu tusayaa; "
+               "setup daciif ah = NO TRADE.\n"
+               "⚠️ Muuqaalka oo keliya waa sidii screenshot-ka; backend-kooda "
+               "qarsoon lama koobi karo. Signal 100% ma jiro, OTC wuu ka "
+               "duwanaan karaa — marka hore demo ku tijaabi."),
+         reply_markup={"inline_keyboard": [[
+             {"text": "🟣 META SCANNER",
+              "web_app": {"url": MINI_APP_URL}}]]})
+
+MINI_APP_HTML = r"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Meta Trading</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
+body{background:#070b1d;color:#fff;min-height:100vh;padding:14px 14px 92px}
+.top{display:flex;justify-content:space-between;align-items:center;margin:6px 2px 14px}
+.logo{font-size:21px;font-weight:800}.logo span{color:#b79cff}
+.icons{display:flex;gap:10px}.icon{width:40px;height:40px;border-radius:12px;background:#1b2450;display:flex;align-items:center;justify-content:center;font-size:18px}
+.row{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+.connected{font-size:14px;color:#dfe4ff}.dot{color:#35e08a}
+.ultra{border:1px solid #7c5cff;color:#cdbfff;border-radius:999px;padding:8px 14px;font-weight:700;background:rgba(124,92,255,.12)}
+.card{background:linear-gradient(160deg,#3b2a8f,#1c2a7a 55%,#14205e);border-radius:24px;padding:20px 16px;box-shadow:0 12px 34px rgba(0,0,0,.45)}
+.assetrow{display:flex;justify-content:space-between;align-items:center;gap:10px}
+select{background:rgba(255,255,255,.10);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:10px;font-size:16px;font-weight:800;max-width:62%}
+select option{color:#111}
+.expiries{display:flex;gap:6px}.exp{border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;border-radius:10px;padding:9px 10px;font-weight:800}
+.exp.on{background:#7c5cff;border-color:#7c5cff}
+.atom{display:flex;justify-content:center;margin:18px 0 4px}
+h1{text-align:center;font-size:21px;margin-top:8px}.sub{text-align:center;color:#c9d2ff;font-size:13px;margin-top:3px}
+.session{display:flex;justify-content:space-between;font-size:12.5px;color:#e6eaff;margin:16px 2px 10px}
+.session b{color:#e9b8ff}
+.stages{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stage{background:rgba(20,32,94,.72);border-radius:14px;padding:11px 12px;opacity:.55;transition:.3s}
+.stage.active{opacity:1;background:#6d4bd8}.stage.done{opacity:1}
+.stage .name{font-weight:800;font-size:14.5px}.stage .desc{font-size:11px;color:#c9d2ff;margin-top:2px}
+.bar{height:3px;background:rgba(255,255,255,.22);border-radius:3px;margin-top:9px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:#7dffd4;transition:width .45s}
+.stage.done .bar i{width:100%}.stage.active .bar i{width:55%}
+.check{float:right;color:#7dffd4;font-weight:900;visibility:hidden}.stage.done .check{visibility:visible}
+.searching{margin-top:14px;background:rgba(20,32,94,.72);border-radius:16px;padding:14px;display:flex;justify-content:space-between;align-items:center}
+.searching small{display:block;color:#c9d2ff;margin-top:2px}
+.pulse{width:10px;height:10px;border-radius:50%;background:#fff;animation:p 1s infinite alternate}
+@keyframes p{from{opacity:.25}to{opacity:1}}
+#scanBtn{width:100%;margin-top:16px;border:0;border-radius:16px;padding:16px;font-size:17px;font-weight:900;color:#fff;background:linear-gradient(90deg,#7c5cff,#b04dff)}
+#scanBtn:disabled{opacity:.55}
+#result{display:none;margin-top:16px;text-align:center;background:rgba(10,16,48,.85);border-radius:20px;padding:20px 14px}
+.arrow{font-size:74px;line-height:1}.call{color:#2ee66b}.put{color:#ff4757}.wait{color:#ffd94d}
+.dir{font-size:34px;font-weight:900;margin:6px 0}
+.scores{font-size:16px;color:#e6eaff}.meta{font-size:12.5px;color:#aeb9e8;margin-top:8px;line-height:1.55}
+.breakdown{text-align:left;margin-top:14px;font-size:13px}
+.breakdown div{display:flex;justify-content:space-between;padding:7px 2px;border-top:1px solid rgba(255,255,255,.12)}
+#countdown{font-size:20px;font-weight:900;margin-top:12px}
+#error{display:none;margin-top:14px;background:#5c1530;border:1px solid #ff6b81;border-radius:14px;padding:14px;font-size:14px}
+.panel{display:none;background:#10183f;border-radius:20px;padding:18px;line-height:1.65;font-size:14.5px}
+.panel h2{margin-bottom:10px}.panel li{margin-left:18px}
+.warn{font-size:12px;color:#aeb9e8;text-align:center;margin-top:14px;line-height:1.55}
+.tabs{position:fixed;left:0;right:0;bottom:0;background:#0a1030;display:flex;justify-content:space-around;padding:12px 0 calc(12px + env(safe-area-inset-bottom));border-top:1px solid rgba(255,255,255,.12)}
+.tab{background:none;border:0;color:#aeb9e8;font-size:13px;font-weight:700}.tab.on{color:#cdbfff}
+.tab span{display:block;font-size:20px;margin-bottom:2px}
+</style></head><body>
+<div class="top"><div class="logo">✕ <span>Meta</span> Trading</div>
+<div class="icons"><div class="icon">🔔</div><div class="icon">☀️</div></div></div>
+<div class="row"><div class="connected"><span class="dot">●</span> Account connected</div>
+<div class="ultra">⚛ Meta Ultra</div></div>
+
+<section id="tab-signal">
+<div class="card">
+ <div class="assetrow">
+  <select id="asset">__ASSET_OPTIONS__</select>
+  <div class="expiries" id="expiries">
+   <button class="exp on" data-e="5">S5</button><button class="exp" data-e="8">S8</button>
+   <button class="exp" data-e="12">S12</button><button class="exp" data-e="60">1 MIN</button>
+  </div>
+ </div>
+ <div class="atom"><svg width="170" height="130" viewBox="0 0 170 130">
+  <g fill="none" stroke="#e9e4ff" stroke-width="1.6" opacity=".9">
+   <ellipse cx="85" cy="65" rx="78" ry="27"/><ellipse cx="85" cy="65" rx="78" ry="27" transform="rotate(60 85 65)"/>
+   <ellipse cx="85" cy="65" rx="78" ry="27" transform="rotate(120 85 65)"/></g>
+  <circle cx="85" cy="65" r="10" fill="#fff"/><circle cx="55" cy="42" r="6" fill="#fff"/>
+  <circle cx="118" cy="48" r="5" fill="#fff"/><circle cx="104" cy="94" r="6" fill="#fff"/>
+ </svg></div>
+ <h1 id="headline">Preparing your signal</h1><div class="sub">Analysis stages</div>
+ <div class="session"><span>◉ Session</span><b>Pacific · Sydney · New York</b></div>
+ <div class="stages" id="stages"></div>
+ <div class="searching"><div><b id="searchTitle">Searching for a suitable entry</b>
+ <small id="searchSub">Waiting for server data</small></div><div class="pulse"></div></div>
+ <button id="scanBtn">▶ SCAN</button>
+ <div id="error"></div>
+ <div id="result"></div>
+</div>
+<p class="warn">⚠️ Signal 100% ma jiro — checkmark-yadu waa stage dhammaaday oo keliya,
+guul ballanqaad ma aha. Qiimuhu waa suuqa dhabta ah; Pocket Option OTC wuu ka
+duwanaan karaa. Marka hore <b>demo</b> ku tijaabi.</p>
+</section>
+
+<section id="tab-account" class="panel"><h2>Account</h2>
+<p><span class="dot">●</span> Account connected &nbsp;•&nbsp; ⚛ Meta Ultra</p>
+<p style="margin-top:10px">Bot: <b>@MohammedPocketSignalBot</b></p>
+<p>Record-ka mini app-kan (session-kan): <b id="record">0 WIN / 0 LOSS</b></p>
+<p style="margin-top:10px">Fiiro gaar ah: “Account connected” waa muuqaalka
+screenshot-ka oo keliya — Pocket Option account-kaaga kuma xirna, lacag
+automatic ahna lama geliyo. Trade-ka adigaa gacanta ku geliya.</p></section>
+
+<section id="tab-help" class="panel"><h2>Help — sida scanner-ku u shaqeeyo</h2>
+<ul>
+<li>Asset dooro, S5/S8/S12/1 MIN dooro, <b>SCAN</b> taabo.</li>
+<li>8 stage mid kasta xisaab dhab ah ayuu ku sameeyaa candle-yada suuqa
+dhabta ah wuxuuna bixiyaa vote tiro leh: Wavelet, Kalman, PACF, GARCH(1,1),
+CUSUM, MAD, EWMA, MTF.</li>
+<li>Signal xoog leh = score <b>5+</b> iyo farqi <b>3+</b>. Inta kale =
+<b>NO TRADE</b> — lacag ha gelin.</li>
+<li>Countdown-ka kadib WIN/LOSS waxaa lagu hubiyaa qiimaha suuqa dhabta ah;
+OTC-ga broker-ku wuu ka duwanaan karaa.</li>
+<li>Backend-ka bot-kii screenshot-ka lama koobi karo; kan waa engine-ka
+bot-kaaga oo muuqaalkiisu la mid yahay. Guul ballanqaad ma aha — demo marka hore.</li>
+</ul></section>
+
+<nav class="tabs">
+<button class="tab on" data-tab="signal"><span>⇄</span>Signal</button>
+<button class="tab" data-tab="account"><span>👤</span>Account</button>
+<button class="tab" data-tab="help"><span>?</span>Help</button></nav>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+const STAGES = [["Wavelet","Multi-resolution decomposition"],["Kalman","State-space filter"],
+["PACF","Partial autocorrelation"],["GARCH(1,1)","Conditional variance"],
+["CUSUM","Regime change points"],["MAD","Robust noise estimate"],
+["EWMA","Volatility weighting"],["MTF","Cross-scale coherence"]];
+let expiry = 5, wins = 0, losses = 0, scanning = false;
+const stagesEl = document.getElementById('stages');
+function drawStages(){ stagesEl.innerHTML = STAGES.map(s =>
+ `<div class="stage"><span class="check">✓</span><div class="name">${s[0]}</div>
+  <div class="desc">${s[1]}</div><div class="bar"><i></i></div></div>`).join(''); }
+drawStages();
+document.querySelectorAll('.exp').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.exp').forEach(x => x.classList.remove('on'));
+  b.classList.add('on'); expiry = +b.dataset.e; });
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('on'));
+  b.classList.add('on');
+  ['signal','account','help'].forEach(t =>
+    document.getElementById('tab-'+t).style.display = t === b.dataset.tab ? 'block' : 'none');
+});
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function scan(){
+  if (scanning) return; scanning = true;
+  const btn = document.getElementById('scanBtn'), err = document.getElementById('error'),
+        res = document.getElementById('result'), asset = document.getElementById('asset').value;
+  btn.disabled = true; btn.textContent = '⏳ SCANNING…';
+  err.style.display = 'none'; res.style.display = 'none'; drawStages();
+  document.getElementById('headline').textContent = 'Preparing your signal';
+  document.getElementById('searchTitle').textContent = 'Searching for a suitable entry';
+  document.getElementById('searchSub').textContent = 'Waiting for server data';
+  const cards = [...stagesEl.children];
+  const fetchP = fetch('/api/signal?asset=' + encodeURIComponent(asset) + '&expiry=' + expiry)
+    .then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; });
+  try {
+    for (let i = 0; i < cards.length; i++) {
+      cards[i].classList.add('active'); await sleep(420);
+      cards[i].classList.remove('active'); cards[i].classList.add('done');
+    }
+    const d = await fetchP;
+    document.getElementById('searchTitle').textContent = 'Entry analysis complete';
+    document.getElementById('searchSub').textContent = d.timestamp + ' (Qatar)';
+    showResult(d);
+  } catch (e) {
+    err.innerHTML = '⚠️ Live data lama helin: ' + e.message +
+      '<br>Suuqa dhabta ahi wuu xidhnaan karaa. Mar kale <b>SCAN</b> taabo, ama asset kale dooro (crypto 24/7).';
+    err.style.display = 'block';
+    document.getElementById('searchTitle').textContent = 'Data lama helin';
+    document.getElementById('searchSub').textContent = 'SCAN mar kale taabo';
+  }
+  btn.disabled = false; btn.textContent = '▶ SCAN'; scanning = false;
+}
+function showResult(d){
+  const res = document.getElementById('result');
+  const isCall = d.direction === 'CALL', isPut = d.direction === 'PUT';
+  const cls = isCall ? 'call' : isPut ? 'put' : 'wait';
+  const arrow = isCall ? '⬆' : isPut ? '⬇' : '⏸';
+  const label = isCall ? 'CALL / BUY' : isPut ? 'PUT / SELL' : 'NO TRADE — SUG';
+  document.getElementById('headline').textContent =
+    isCall || isPut ? 'Signal ready' : 'No suitable entry';
+  res.innerHTML = `<div class="arrow ${cls}">${arrow}</div>
+   <div class="dir ${cls}">${label}</div>
+   <div class="scores">${d.asset} • ${d.expiry === 60 ? '1 MIN' : 'S' + d.expiry}<br>
+   CALL <b>${d.call_score}</b> / PUT <b>${d.put_score}</b> — score ${d.score}, farqi ${d.margin},
+   vote share ${d.confidence}%</div>
+   <div class="meta">Entry (real market): ${d.entry_price}<br>${d.source} • ${d.timestamp} Qatar<br>
+   Vote share-ku waa saamiga stage-yada, ma aha win probability. OTC wuu ka duwanaan karaa.</div>
+   <div class="breakdown">${d.stages.map(s =>
+     `<div><span>${s.vote > 0 ? '🟢' : s.vote < 0 ? '🔴' : '⚪'} ${s.name}</span>
+      <span>${s.value} • ${s.side} ${s.vote > 0 ? '+' + s.vote : s.vote}</span></div>`).join('')}</div>
+   <div id="countdown"></div>`;
+  res.style.display = 'block';
+  res.scrollIntoView({behavior:'smooth'});
+  if (isCall || isPut) countdown(d);
+}
+async function countdown(d){
+  const el = document.getElementById('countdown');
+  for (let s = d.expiry; s > 0; s--) { el.textContent = '⏳ ' + s + 's'; await sleep(1000); }
+  el.textContent = '⏳ WIN/LOSS waa la hubinayaa (real market)…';
+  try {
+    const r = await fetch('/api/price?asset=' + encodeURIComponent(d.asset));
+    const j = await r.json(); if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    const win = d.direction === 'CALL' ? j.price > d.entry_price : j.price < d.entry_price;
+    if (win) wins++; else losses++;
+    document.getElementById('record').textContent = wins + ' WIN / ' + losses + ' LOSS';
+    el.innerHTML = (win ? '✅ WIN' : '❌ LOSS') + ' — entry ' + d.entry_price +
+      ' → exit ' + j.price + '<br><small>Real-market check; OTC wuu ka duwanaan karaa.</small>';
+  } catch (e) { el.textContent = '⚠️ WIN/LOSS lama hubin karin: ' + e.message; }
+}
+document.getElementById('scanBtn').onclick = scan;
+</script></body></html>
+"""
+
+def mini_app_html():
+    options = "".join(
+        f'<option value="{a}"{" selected" if a == "AED/CNY OTC" else ""}>{a}</option>'
+        for a in ASSETS)
+    return MINI_APP_HTML.replace("__ASSET_OPTIONS__", options)
+
+
 # ---------- menus ----------
 def main_menu(chat):
     s = state.setdefault(chat, {"asset": "AUD/USD OTC", "expiry": 12})
@@ -298,8 +688,10 @@ def main_menu(chat):
                "⚠️ Signal 100% ma jiro. OTC price-ka broker-ka ayaa sameeya, "
                "kan suuqa dhabta ah wuu ka duwanaan karaa. Marka hore demo "
                "ku tijaabi, lacag dhab ah ha ku degdegin.\n"
-               "📸 Sawir chart ii soo dir — scanner-ku wuxuu kuu sheegayaa Resistance / Support / Rejection / Breakout (1 MIN)\nAsset kale: /assets\nSignal xoog leh raadi (27 asset): /scan\nMartingale calculator: /martingale"),
+               "🟣 META SCANNER: /meta (mini app, 8 stages, AED/CNY S5)\n"
+               "📸 Sawir chart ii soo dir — scanner-ku wuxuu kuu sheegayaa Resistance / Support / Rejection / Breakout (1 MIN)\nAsset kale: /assets\nSignal xoog leh raadi (28 asset): /scan\nMartingale calculator: /martingale"),
          reply_markup=reply_kb(s["asset"]))
+    meta_menu(chat)
 
 def asset_menu(chat):
     names = list(ASSETS)
@@ -347,13 +739,13 @@ def martingale(chat, base, payout_pct=92, steps=5):
              state.setdefault(chat, {"asset": "AUD/USD OTC"})["asset"]))
 
 
-# ---------- /scan: strongest setups across all 27 assets, in numbers ----------
+# ---------- /scan: strongest setups across all assets, in numbers ----------
 def scan(chat):
     """Rank every asset by score so Mohammed sees strong vs weak numerically.
     Strong = agree>=5 and margin>=3 (same filter as signal())."""
     from concurrent.futures import ThreadPoolExecutor
     call("sendMessage", chat_id=chat,
-         text="🔎 27 asset ayaan scan-gareynayaa... 10-20 ilbiriqsi sug.")
+         text=f"🔎 {len(ASSETS)} asset ayaan scan-gareynayaa... 10-20 ilbiriqsi sug.")
     def one(asset):
         try:
             r = analyse(asset)
@@ -374,7 +766,7 @@ def scan(chat):
             f"CALL {r['call_score']} / PUT {r['put_score']} "
             f"(score {agree}, farqi {margin})")
     strong_n = sum(1 for a, m, _, _ in rows if a >= 5 and m >= 3)
-    lines += ["", f"27 asset: <b>{strong_n} xoog leh</b>, "
+    lines += ["", f"{len(ASSETS)} asset: <b>{strong_n} xoog leh</b>, "
               f"{len(rows)-strong_n} daciif (NO TRADE)."]
     if strong_n:
         lines.append("/assets ka dooro asset-ka xoogga leh, kadib "
@@ -762,6 +1154,8 @@ def handle(update):
                      text="🧮 Amount-kaaga base-ka ah qor (tusaale: 10)\n"
                           "Payout 92%, 5 step ayaan ku xisaabinayaa.",
                      reply_markup=reply_kb(s["asset"]))
+        elif text.startswith("🟣") or text in ("/meta", "meta"):
+            meta_menu(chat)
         elif text.startswith("📸") or text in ("/scanner", "scanner"):
             scanner_help(chat)
         elif text in ("/scan", "scan"):
@@ -782,22 +1176,80 @@ def handle(update):
             main_menu(chat)
 
 def health_server():
-    from http.server import BaseHTTPRequestHandler, HTTPServer
+    """HTTP server: / health, /app Telegram Mini App, /api/signal and
+    /api/price JSON for the mini app. Stdlib only."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     class H(BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200)
+        def _send(self, code, body, ctype):
+            data = body.encode() if isinstance(body, str) else body
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(b"Pocket Option Signal Bot v6.4.2 is running")
+            self.wfile.write(data)
+        def _json(self, code, obj):
+            self._send(code, json.dumps(obj), "application/json; charset=utf-8")
+        def do_GET(self):
+            try:
+                parsed = urllib.parse.urlparse(self.path)
+                q = {k: v[0] for k, v in
+                     urllib.parse.parse_qs(parsed.query).items()}
+                if parsed.path in ("/", "/health"):
+                    self._send(200, "Pocket Option Signal Bot v6.5 is running",
+                               "text/plain; charset=utf-8")
+                elif parsed.path == "/app":
+                    self._send(200, mini_app_html(),
+                               "text/html; charset=utf-8")
+                elif parsed.path == "/api/signal":
+                    asset = q.get("asset", "AED/CNY OTC")
+                    try:
+                        expiry = int(q.get("expiry", "5"))
+                    except ValueError:
+                        expiry = -1
+                    if asset not in ASSETS:
+                        self._json(400, {"error": f"unknown asset: {asset}"})
+                    elif expiry not in (5, 8, 12, 60):
+                        self._json(400, {"error": "expiry must be 5, 8, 12 or 60"})
+                    else:
+                        try:
+                            result = meta_analyse(asset)
+                            result["expiry"] = expiry
+                            self._json(200, result)
+                        except Exception as e:
+                            self._json(502, {"error": str(e)})
+                elif parsed.path == "/api/price":
+                    asset = q.get("asset", "")
+                    if asset not in ASSETS:
+                        self._json(400, {"error": f"unknown asset: {asset}"})
+                    else:
+                        try:
+                            self._json(200, {"asset": asset,
+                                             "price": latest_price(asset),
+                                             "timestamp": datetime.now(QATAR).strftime("%Y-%m-%d %H:%M:%S")})
+                        except Exception as e:
+                            self._json(502, {"error": str(e)})
+                else:
+                    self._json(404, {"error": "not found"})
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except Exception as e:
+                try:
+                    self._json(500, {"error": str(e)})
+                except Exception:
+                    pass
         def log_message(self, *a):
             pass
-    HTTPServer(("0.0.0.0", int(os.environ.get("PORT", "10000"))), H).serve_forever()
+    ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "10000"))),
+                        H).serve_forever()
 
 if __name__ == "__main__":
     if not TOKEN:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN first (from @BotFather).")
     if os.environ.get("PORT"):
         threading.Thread(target=health_server, daemon=True).start()
-    print("Bot v6.4 running (signal bot + photo scanner 1 MIN).")
+    print("Bot v6.5 running (signal bot + photo scanner + Meta mini app).")
     threading.Thread(target=ensure_pillow, daemon=True).start()
     offset = 0
     while True:

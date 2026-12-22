@@ -131,21 +131,77 @@ def kb(rows):
                                 for row in rows]}
 
 # ---------- real live data ----------
-def fetch_closes(asset):
-    source, symbol = ASSETS[asset]
-    if source == "yahoo":
-        url = ("https://query1.finance.yahoo.com/v8/finance/chart/"
+# Trustworthy-as-possible fetching (v6.5): every fetch is retried, Yahoo
+# falls back query1 -> query2, AED/CNY falls back to the AED/USD x USD/CNY
+# cross, and a recent cached candle set (<=15 min) is served - clearly
+# labelled "cached" - only when live fetching fails. There is no 100%
+# server feed for broker-generated Pocket Option OTC prices; this is
+# real-market data and the source + timestamp travel with every result.
+_closes_cache = {}   # asset -> (epoch, closes, source)
+
+def _yahoo_closes(symbol):
+    last_err = None
+    for host in ("query1", "query2"):
+        url = (f"https://{host}.finance.yahoo.com/v8/finance/chart/"
                f"{urllib.parse.quote(symbol)}?interval=1m&range=5d")
-        result = http_json(url)["chart"]["result"][0]
-        closes = [c for c in result["indicators"]["quote"][0]["close"] if c]
-        return closes[-120:], "Yahoo Finance (real market)"
-    url = f"https://api.exchange.coinbase.com/products/{symbol}/candles?granularity=60"
-    rows = http_json(url)
-    closes = [r[4] for r in reversed(rows)]
-    return closes[-120:], "Coinbase (real market)"
+        for attempt in range(3):
+            try:
+                result = http_json(url)["chart"]["result"][0]
+                closes = [c for c in
+                          result["indicators"]["quote"][0]["close"] if c]
+                if len(closes) >= 40:
+                    return closes[-120:]
+                last_err = ValueError(f"only {len(closes)} candles")
+            except Exception as e:
+                last_err = e
+            time.sleep(0.6 * (attempt + 1))
+    raise last_err or ValueError("no candles")
+
+def _coinbase_closes(symbol):
+    last_err = None
+    for attempt in range(3):
+        try:
+            rows = http_json("https://api.exchange.coinbase.com/products/"
+                             f"{symbol}/candles?granularity=60")
+            closes = [r[4] for r in reversed(rows)]
+            if len(closes) >= 40:
+                return closes[-120:]
+            last_err = ValueError(f"only {len(closes)} candles")
+        except Exception as e:
+            last_err = e
+        time.sleep(0.6 * (attempt + 1))
+    raise last_err or ValueError("no candles")
+
+def fetch_closes(asset, allow_cache=True):
+    source, symbol = ASSETS[asset]
+    try:
+        if source == "yahoo":
+            try:
+                closes = _yahoo_closes(symbol)
+                label = "Yahoo Finance (real market)"
+            except Exception:
+                if asset != "AED/CNY OTC":
+                    raise
+                aed = _yahoo_closes("AEDUSD=X")   # fallback: USD cross
+                cny = _yahoo_closes("USDCNY=X")
+                n = min(len(aed), len(cny))
+                closes = [aed[-n + i] * cny[-n + i] for i in range(n)]
+                label = "Yahoo AED/USD x USD/CNY cross (real market)"
+        else:
+            closes = _coinbase_closes(symbol)
+            label = "Coinbase (real market)"
+        _closes_cache[asset] = (time.time(), closes, label)
+        return closes, label
+    except Exception as e:
+        cached = _closes_cache.get(asset)
+        if allow_cache and cached and time.time() - cached[0] <= 900:
+            when = datetime.fromtimestamp(cached[0], QATAR).strftime("%H:%M:%S")
+            return cached[1], f"{cached[2]} — CACHED {when} Qatar (live fetch failed)"
+        raise ValueError(f"live data fetch failed for {asset}: {e}")
 
 def latest_price(asset):
-    closes, _ = fetch_closes(asset)
+    # WIN/LOSS exit checks must be fresh, never the cached entry candles.
+    closes, _ = fetch_closes(asset, allow_cache=False)
     return closes[-1]
 
 # ---------- indicators ----------
@@ -437,6 +493,8 @@ def meta_analyse(asset):
         "score": agree, "margin": margin,
         # share of stage votes, NOT a win probability
         "confidence": round(agree * 100 / total) if total else 0,
+        "confidence_label": "stage vote share, not win probability",
+        "thresholds": "strong = score >=5 and margin >=3, else NO TRADE",
         "entry_price": closes[-1], "source": source,
         "stages": stage_rows,
         "timestamp": datetime.now(QATAR).strftime("%Y-%m-%d %H:%M:%S"),
@@ -550,7 +608,8 @@ duwanaan karaa. Marka hore <b>demo</b> ku tijaabi.</p>
 <section id="tab-account" class="panel"><h2>Account</h2>
 <p><span class="dot">●</span> Account connected &nbsp;•&nbsp; ⚛ Meta Ultra</p>
 <p style="margin-top:10px">Bot: <b>@MohammedPocketSignalBot</b></p>
-<p>Record-ka mini app-kan (session-kan): <b id="record">0 WIN / 0 LOSS</b></p>
+<p>Record-ka mini app-kan: <b id="record">0 WIN / 0 LOSS</b></p>
+<div id="history" style="margin-top:12px;font-size:13px"></div>
 <p style="margin-top:10px">Fiiro gaar ah: “Account connected” waa muuqaalka
 screenshot-ka oo keliya — Pocket Option account-kaaga kuma xirna, lacag
 automatic ahna lama geliyo. Trade-ka adigaa gacanta ku geliya.</p></section>
@@ -581,7 +640,20 @@ const STAGES = [["Wavelet","Multi-resolution decomposition"],["Kalman","State-sp
 ["PACF","Partial autocorrelation"],["GARCH(1,1)","Conditional variance"],
 ["CUSUM","Regime change points"],["MAD","Robust noise estimate"],
 ["EWMA","Volatility weighting"],["MTF","Cross-scale coherence"]];
-let expiry = 5, wins = 0, losses = 0, scanning = false;
+let expiry = 5, scanning = false;
+let history = [];
+try { history = JSON.parse(localStorage.getItem('metaScannerHistory') || '[]'); } catch(e) { history = []; }
+function renderHistory(){
+  const w = history.filter(h => h.result === 'WIN').length;
+  document.getElementById('record').textContent = w + ' WIN / ' + (history.length - w) + ' LOSS' +
+    (history.length ? ' (' + Math.round(w * 100 / history.length) + '% of ' + history.length + ' checked)' : '');
+  document.getElementById('history').innerHTML = history.length
+    ? '<b>WIN/LOSS history</b> (real-market check; OTC wuu ka duwanaan karaa)<br>' +
+      history.slice(0, 15).map(h => `${h.result === 'WIN' ? '✅' : '❌'} ${h.time} ${h.asset} ` +
+        `${h.expiry === 60 ? '1 MIN' : 'S' + h.expiry} ${h.direction} ${h.entry} → ${h.exit}`).join('<br>')
+    : 'History weli ma jiro — scan samee, countdown-ka kadib WIN/LOSS halkan ayuu ku kaydsamayaa.';
+}
+renderHistory();
 const stagesEl = document.getElementById('stages');
 function drawStages(){ stagesEl.innerHTML = STAGES.map(s =>
  `<div class="stage"><span class="check">✓</span><div class="name">${s[0]}</div>
@@ -641,7 +713,7 @@ function showResult(d){
    CALL <b>${d.call_score}</b> / PUT <b>${d.put_score}</b> — score ${d.score}, farqi ${d.margin},
    vote share ${d.confidence}%</div>
    <div class="meta">Entry (real market): ${d.entry_price}<br>${d.source} • ${d.timestamp} Qatar<br>
-   Vote share-ku waa saamiga stage-yada, ma aha win probability. OTC wuu ka duwanaan karaa.</div>
+   Vote share-ku waa saamiga stage-yada, ma aha win probability. Strong = score 5+ &amp; farqi 3+, inta kale NO TRADE. OTC wuu ka duwanaan karaa.</div>
    <div class="breakdown">${d.stages.map(s =>
      `<div><span>${s.vote > 0 ? '🟢' : s.vote < 0 ? '🔴' : '⚪'} ${s.name}</span>
       <span>${s.value} • ${s.side} ${s.vote > 0 ? '+' + s.vote : s.vote}</span></div>`).join('')}</div>
@@ -658,8 +730,11 @@ async function countdown(d){
     const r = await fetch('/api/price?asset=' + encodeURIComponent(d.asset));
     const j = await r.json(); if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
     const win = d.direction === 'CALL' ? j.price > d.entry_price : j.price < d.entry_price;
-    if (win) wins++; else losses++;
-    document.getElementById('record').textContent = wins + ' WIN / ' + losses + ' LOSS';
+    history.unshift({time: new Date().toLocaleTimeString(), asset: d.asset, expiry: d.expiry,
+      direction: d.direction, entry: d.entry_price, exit: j.price, result: win ? 'WIN' : 'LOSS'});
+    history = history.slice(0, 50);
+    try { localStorage.setItem('metaScannerHistory', JSON.stringify(history)); } catch(e) {}
+    renderHistory();
     el.innerHTML = (win ? '✅ WIN' : '❌ LOSS') + ' — entry ' + d.entry_price +
       ' → exit ' + j.price + '<br><small>Real-market check; OTC wuu ka duwanaan karaa.</small>';
   } catch (e) { el.textContent = '⚠️ WIN/LOSS lama hubin karin: ' + e.message; }

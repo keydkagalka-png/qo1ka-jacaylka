@@ -127,7 +127,6 @@ module.exports = `<!DOCTYPE html>
       <button id="chatBtn" aria-label="Dir">➤</button>
     </div>
   </section>
-  <p class="hint">Film-yada qaar website-koodu wuu xannibaa in meel kale laga furo — kuwaas halkan kama socon karaan. Link film oo toos ah (mp4/m3u8) ama YouTube mar walba wuu shaqeeyaa.</p>
 </main>
 </div>
 <script>

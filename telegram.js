@@ -33,6 +33,9 @@ module.exports = `<!DOCTYPE html>
   #stage.full { aspect-ratio: auto; height: 62dvh; }
   video, iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
   .hidden { display: none !important; }
+  /* Covers the source player's title/download bar so only the film shows. */
+  #topCover { position: absolute; top: 0; left: 0; right: 0; height: 58px;
+              background: #000; z-index: 3; pointer-events: none; }
   #empty { text-align: center; padding: 20px; color: #cbb8dd; font-size: 15px; line-height: 1.5; }
   #empty .big { font-size: 44px; color: #ff4d7e; }
   #loading { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px;
@@ -89,6 +92,7 @@ module.exports = `<!DOCTYPE html>
 <section id="stage">
   <div id="empty"><div class="big">♥</div>Link film hoos ku dheji, kadib <b>▶ Daar</b> taabo.<br>Film-ku halkan ayuu ka socdaa, labadiinaba.</div>
   <video id="player" class="hidden" controls playsinline autoplay></video>
+  <div id="topCover" class="hidden"></div>
   <iframe id="embed" class="hidden" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="no-referrer"></iframe>
   <div id="loading" class="hidden"><div class="spin"></div><div>Link-ga waa la furayaa…</div></div>
 </section>
@@ -152,6 +156,7 @@ module.exports = `<!DOCTYPE html>
     player.classList.toggle('hidden', kind !== 'video');
     embed.classList.toggle('hidden', kind !== 'embed');
     stage.classList.toggle('full', kind !== 'empty');
+    $('topCover').classList.toggle('hidden', kind !== 'embed');
   }
   function sysMsg(text) {
     var d = document.createElement('div');

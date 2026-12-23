@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Pocket Option Signal Bot v6.5.3 (Telegram) - VinceAlgoEdge live style.
+Pocket Option Signal Bot v6.5.4 (Telegram) - VinceAlgoEdge live style.
 
 Interface copied from Mohammed's screenshot of the @vincealgoedge TikTok
 LIVE on 2026-12-16 18:47 (Asia/Qatar):
@@ -343,7 +343,7 @@ def signal_image(up, asset, expiry, closes):
     return buf.getvalue()
 
 
-# ---------- 🟣 META SCANNER mini app (v6.5.3, 2026-12-23) ----------
+# ---------- 🟣 META SCANNER mini app (v6.5.4, 2026-12-23) ----------
 # Interface/flow copied from Mohammed's screenshot of the "Meta BOT /
 # Meta Trading" Telegram mini app (AED/CNY OTC, S5, 8 analysis stages).
 # The other bot's hidden backend/server data cannot be cloned and is NOT
@@ -353,10 +353,10 @@ def signal_image(up, asset, expiry, closes):
 # are not proof of accuracy. No signal is guaranteed, Pocket Option OTC
 # prices are broker-generated and can differ from these real prices,
 # weak setups return NO TRADE, and demo testing comes first.
-# v6.5.3: cache-busted URL — Telegram WebView was serving a stale page
+# v6.5.4: cache-busted URL — Telegram WebView was serving a stale page
 # that would not open on Mohammed's phone; old buttons in old messages
 # still point at the unversioned URL, so /start must be sent again.
-MINI_APP_URL = "https://pocket-option-signal-bot-5trw.onrender.com/app?v=653"
+MINI_APP_URL = "https://pocket-option-signal-bot-5trw.onrender.com/app?v=654"
 META_STAGES = [
     ("Wavelet", "Multi-resolution decomposition"),
     ("Kalman", "State-space filter"),
@@ -602,10 +602,10 @@ body{background:#070b1d;color:#fff;min-height:100vh;padding:14px 14px 92px}
 .connected{font-size:14px;color:#dfe4ff}.dot{color:#35e08a}
 .ultra{border:1px solid #7c5cff;color:#cdbfff;border-radius:999px;padding:8px 14px;font-weight:700;background:rgba(124,92,255,.12)}
 .card{background:linear-gradient(160deg,#3b2a8f,#1c2a7a 55%,#14205e);border-radius:24px;padding:20px 16px;box-shadow:0 12px 34px rgba(0,0,0,.45)}
-.assetrow{display:flex;justify-content:space-between;align-items:center;gap:10px}
-select{background:rgba(255,255,255,.10);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:10px;font-size:16px;font-weight:800;max-width:62%}
+.assetrow{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+select{background:rgba(255,255,255,.10);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:10px;font-size:15px;font-weight:800;flex:1 1 150px;min-width:0}
 select option{color:#111}
-.expiries{display:flex;gap:6px}.exp{border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;border-radius:10px;padding:9px 10px;font-weight:800}
+.expiries{display:flex;gap:5px;flex:0 0 auto}.exp{border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;border-radius:10px;padding:9px 8px;font-weight:800;font-size:13px}
 .exp.on{background:#7c5cff;border-color:#7c5cff}
 .atom{display:flex;justify-content:center;margin:18px 0 4px}
 h1{text-align:center;font-size:21px;margin-top:8px}.sub{text-align:center;color:#c9d2ff;font-size:13px;margin-top:3px}
@@ -715,6 +715,8 @@ const STAGES = [["Wavelet","Multi-resolution decomposition"],["Kalman","State-sp
 ["CUSUM","Regime change points"],["MAD","Robust noise estimate"],
 ["EWMA","Volatility weighting"],["MTF","Cross-scale coherence"]];
 let expiry = 60, scanning = false;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const fmt = v => (Math.abs(v) >= 100 ? (+v).toFixed(2) : (+v).toFixed(6));
 let history = [];
 try { history = JSON.parse(localStorage.getItem('metaScannerHistory') || '[]'); } catch(e) { history = []; }
 function renderHistory(){
@@ -729,7 +731,7 @@ function renderHistory(){
         `${h.expiry === 60 ? '1 MIN' : 'S' + h.expiry} ${h.direction} ${fmt(h.entry)} → ${fmt(h.exit)}`).join('<br>')
     : 'History weli ma jiro — scan samee, countdown-ka kadib WIN/LOSS halkan ayuu ku kaydsamayaa.';
 }
-renderHistory();
+try { renderHistory(); } catch(e) {}
 const stagesEl = document.getElementById('stages');
 function drawStages(){ stagesEl.innerHTML = STAGES.map(s =>
  `<div class="stage"><span class="check">✓</span><div class="name">${s[0]}</div>
@@ -744,8 +746,6 @@ document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
   ['signal','account','help'].forEach(t =>
     document.getElementById('tab-'+t).style.display = t === b.dataset.tab ? 'block' : 'none');
 });
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const fmt = v => (Math.abs(v) >= 100 ? (+v).toFixed(2) : (+v).toFixed(6));
 async function scan(){
   if (scanning) return; scanning = true;
   const btn = document.getElementById('scanBtn'), err = document.getElementById('error'),
@@ -1376,7 +1376,7 @@ def health_server():
                 q = {k: v[0] for k, v in
                      urllib.parse.parse_qs(parsed.query).items()}
                 if parsed.path in ("/", "/health"):
-                    self._send(200, "Pocket Option Signal Bot v6.5.3 is running",
+                    self._send(200, "Pocket Option Signal Bot v6.5.4 is running",
                                "text/plain; charset=utf-8")
                 elif parsed.path == "/app":
                     self._send(200, mini_app_html(),
@@ -1427,7 +1427,7 @@ if __name__ == "__main__":
         raise SystemExit("Set TELEGRAM_BOT_TOKEN first (from @BotFather).")
     if os.environ.get("PORT"):
         threading.Thread(target=health_server, daemon=True).start()
-    print("Bot v6.5.3 running (signal bot + photo scanner + Meta mini app).")
+    print("Bot v6.5.4 running (signal bot + photo scanner + Meta mini app).")
     threading.Thread(target=ensure_pillow, daemon=True).start()
     offset = 0
     while True:

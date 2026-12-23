@@ -1,29 +1,36 @@
 'use strict';
-/* Qolka Jacaylka — Telegram Mini App page.
-   Served at /telegram and /mini. Reuses /api/resolve + /api/proxy from
-   server.js, so a pasted website/movie link is resolved to a stream or
-   embed and plays inside Telegram. Sites that block the server (403) or
-   block framing cannot be forced open; the page says so plainly. */
+/* Qolka Jacaylka — watch-together room page.
+   Served at /telegram and /mini. Opening it creates a private room and an
+   invite link (/telegram?room=CODE); whoever opens the invite joins the
+   same room: shared film, chat, and a clear joined/not-joined status.
+   The pasted film link is cleared from the screen as soon as it plays,
+   so the source website and its title are never shown. */
 module.exports = `<!DOCTYPE html>
 <html lang="so">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Qolka Jacaylka — Telegram</title>
+<title>Qolka Jacaylka</title>
 <script src="https://telegram.org/js/telegram-web-app.js"><\/script>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"><\/script>
+<script src="/socket.io/socket.io.js"><\/script>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: -apple-system, system-ui, sans-serif; background: #12081c; color: #fff;
-         min-height: 100dvh; display: flex; flex-direction: column; }
-  header { padding: 14px 16px 8px; display: flex; align-items: center; gap: 8px; }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { overflow-x: hidden; }
+  body { font-family: -apple-system, system-ui, sans-serif; background: #160a26; color: #fff;
+         min-height: 100dvh; }
+  .wrap { max-width: 560px; margin: 0 auto; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+  header { padding: 14px 16px 10px; display: flex; align-items: center; gap: 8px; }
   header .heart { color: #ff4d7e; font-size: 24px; }
   header h1 { font-size: 19px; }
   header .badge { margin-left: auto; background: #ff4d7e; color: #fff; font-size: 11px;
                   font-weight: 700; padding: 3px 8px; border-radius: 20px; }
+  #presence { margin: 0 16px 12px; padding: 12px 14px; border-radius: 14px; font-size: 15px;
+              font-weight: 600; line-height: 1.45; background: #2a1844; color: #e6d9f2; }
+  #presence.joined { background: #123d28; color: #b9f4d2; }
   #stage { position: relative; width: 100%; aspect-ratio: 16/9; background: #000;
            display: flex; align-items: center; justify-content: center; }
-  #stage.full { flex: 1; aspect-ratio: auto; }
+  #stage.full { aspect-ratio: auto; height: 62dvh; }
   video, iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
   .hidden { display: none !important; }
   #empty { text-align: center; padding: 20px; color: #cbb8dd; font-size: 15px; line-height: 1.5; }
@@ -33,55 +40,105 @@ module.exports = `<!DOCTYPE html>
   .spin { width: 38px; height: 38px; border-radius: 50%; border: 4px solid #4a2b63;
           border-top-color: #ff4d7e; animation: s 0.8s linear infinite; }
   @keyframes s { to { transform: rotate(360deg); } }
-  main { padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); display: flex;
-         flex-direction: column; gap: 10px; }
+  main { padding: 14px 16px 0; display: flex; flex-direction: column; gap: 12px; }
   .row { display: flex; gap: 8px; }
-  input[type=url] { flex: 1; min-width: 0; padding: 13px 12px; border-radius: 12px; border: 1px solid #4a2b63;
-                    background: #1e1030; color: #fff; font-size: 15px; }
+  input[type=url], input[type=text] { flex: 1; min-width: 0; padding: 13px 12px; border-radius: 12px;
+                    border: 1px solid #4a2b63; background: #1e1030; color: #fff; font-size: 16px; }
   button { padding: 13px 16px; border-radius: 12px; border: 0; font-size: 15px; font-weight: 700;
-           background: #2a1844; color: #fff; cursor: pointer; }
+           background: #2a1844; color: #fff; cursor: pointer; min-height: 48px; }
   button.primary { background: #ff4d7e; }
   button:disabled { opacity: .55; }
   label.check { display: flex; gap: 9px; align-items: center; font-size: 14px; color: #e6d9f2; }
-  label.check input { width: 20px; height: 20px; accent-color: #ff4d7e; }
+  label.check input { width: 20px; height: 20px; accent-color: #ff4d7e; flex: none; }
   #error { color: #ff9db4; font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
   .hint { color: #a98fc4; font-size: 13px; line-height: 1.55; }
-  #history { display: flex; flex-direction: column; gap: 6px; }
-  #history button { text-align: left; font-weight: 400; font-size: 13px; padding: 10px 12px;
-                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card { background: #241040; border: 1px solid #3a1e63; border-radius: 20px; padding: 16px; }
+  .card h2 { font-size: 17px; margin-bottom: 8px; }
+  .card p { color: #cbb8dd; font-size: 14px; line-height: 1.55; }
+  #inviteLink { width: 100%; margin: 12px 0 10px; padding: 13px 12px; border-radius: 12px;
+                border: 1px solid #4a2b63; background: #150826; color: #fff; font-size: 14px; }
+  #copyBtn { flex: 1; background: #ffe600; color: #1a1a1a; }
+  #shareBtn { flex: 1; background: #7b2ff7; }
+  #chatBox { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto;
+             padding: 4px 2px 10px; }
+  .msg { align-self: flex-start; max-width: 86%; background: #33205a; border-radius: 16px;
+         padding: 9px 12px; font-size: 15px; line-height: 1.45; word-break: break-word; }
+  .msg.me { align-self: flex-end; background: #5b2a86; }
+  .msg b { display: block; font-size: 12px; color: #ffd166; margin-bottom: 2px; }
+  .msg.sys { align-self: center; background: transparent; color: #a98fc4; font-size: 13px; text-align: center; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .chips button { min-height: 42px; padding: 9px 14px; border-radius: 999px; font-weight: 600;
+                  background: #2a1844; border: 1px solid #4a2b63; font-size: 14px; }
+  #chatInput { border-radius: 999px; padding: 13px 16px; }
+  #chatBtn { flex: none; width: 52px; height: 52px; min-height: 52px; border-radius: 50%;
+             background: #ffd60a; color: #1a1a1a; font-size: 20px; padding: 0; }
+  #joinGate { margin: 0 16px 12px; text-align: center; }
+  #joinGate button { width: 100%; margin-top: 12px; }
 </style>
 </head>
 <body>
+<div class="wrap">
 <header><span class="heart">♥</span><h1>Qolka Jacaylka</h1><span class="badge">18+</span></header>
+<div id="presence">⏳ Qolka waa la diyaarinayaa…</div>
+<section id="joinGate" class="card hidden">
+  <h2>Ku soo dhawoow ❤️</h2>
+  <p>Qof ayaa kugu casuumay inaad wadajir u daawataan. Xaqiiji inaad 18+ tahay si aad u gasho qolka.</p>
+  <button id="joinBtn" class="primary">Waxaan 18+ ahay — gal qolka</button>
+  <p id="joinError" class="hint" style="margin-top:10px"></p>
+</section>
 <section id="stage">
-  <div id="empty"><div class="big">♥</div>Link film ama website hoos ku dheji,<br>kadib <b>▶ Daar</b> taabo.<br>Film-ku halkan, Telegram gudihiisa, ayuu ka socdaa.</div>
+  <div id="empty"><div class="big">♥</div>Link film hoos ku dheji, kadib <b>▶ Daar</b> taabo.<br>Film-ku halkan ayuu ka socdaa, labadiinaba.</div>
   <video id="player" class="hidden" controls playsinline autoplay></video>
   <iframe id="embed" class="hidden" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="no-referrer"></iframe>
   <div id="loading" class="hidden"><div class="spin"></div><div>Link-ga waa la furayaa…</div></div>
 </section>
 <main>
   <div class="row">
-    <input id="url" type="url" inputmode="url" placeholder="Ku dheji link film / website…">
+    <input id="url" type="url" inputmode="url" autocomplete="off" placeholder="Ku dheji link film…">
     <button id="playBtn" class="primary">▶ Daar</button>
   </div>
   <label class="check"><input type="checkbox" id="adult"> Waxaan xaqiijinayaa inaan 18+ ahay</label>
   <div class="row">
     <button id="fsBtn" style="flex:1">⛶ Shaashad buuxda</button>
-    <button id="frameBtn" style="flex:1">Website ahaan fur</button>
-    <button id="stopBtn">× Xir</button>
+    <button id="stopBtn" style="flex:1">× Xir film-ka</button>
   </div>
   <p id="error"></p>
-  <p class="hint">Waxa shaqeeya: link film oo toos ah (mp4/m3u8), YouTube, Vimeo, iyo website-yada film-ka stream-kooda soo bandhiga.
-  Website qaar (kuwa 18+ qaarkoodna ku jiraan) way xannibaan server-ka ama way diidaan in gudaha app kale laga furo — kuwaas Telegram gudihiisa laguma qasbi karo, shaashaddu way madoobaanaysaa. Markaas link film oo toos ah isticmaal.</p>
-  <div id="history"></div>
+
+  <section class="card" id="shareCard">
+    <h2>💌 Casuun jacaylkaaga</h2>
+    <p>Qolku wuu fiicnaanayaa marka qof kula joogo. Link-gan u dir, si toos ah ayay u soo gelaysaa qolkaaga.</p>
+    <input id="inviteLink" type="text" readonly value="Link-ga waa la diyaarinayaa…">
+    <div class="row">
+      <button id="copyBtn">📋 Koobiyee</button>
+      <button id="shareBtn">↗ Wadaag</button>
+    </div>
+    <p class="hint" style="margin-top:10px">Link-ga ku dheji WhatsApp, Telegram ama app kasta oo farriin ah.</p>
+  </section>
+
+  <section class="card">
+    <h2>💬 Sheekada qolka</h2>
+    <div id="chatBox"></div>
+    <div class="chips">
+      <button data-say="Waan ku jeclahay ❤️">Waan ku jeclahay ❤️</button>
+      <button data-say="Waan kuu xiisay 🥺">Waan kuu xiisay 🥺</button>
+      <button id="loveQ">💌 Su'aal jacayl</button>
+    </div>
+    <div class="row">
+      <input id="chatInput" type="text" placeholder="Qor farriin…" maxlength="500">
+      <button id="chatBtn" aria-label="Dir">➤</button>
+    </div>
+  </section>
+  <p class="hint">Film-yada qaar website-koodu wuu xannibaa in meel kale laga furo — kuwaas halkan kama socon karaan. Link film oo toos ah (mp4/m3u8) ama YouTube mar walba wuu shaqeeyaa.</p>
 </main>
+</div>
 <script>
 (function () {
   var tg = window.Telegram && window.Telegram.WebApp;
   if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
   var $ = function (id) { return document.getElementById(id); };
   var player = $('player'), embed = $('embed'), stage = $('stage');
-  var hls = null, lastUrl = '';
+  var hls = null, lastUrl = '', triedFrame = false, applyingRemote = false;
+  var socket = io(), selfId = null, room = null, knownUsers = {};
 
   try { if (localStorage.getItem('qj_adult') === '1') $('adult').checked = true; } catch (e) {}
   $('adult').addEventListener('change', function () {
@@ -96,32 +153,144 @@ module.exports = `<!DOCTYPE html>
     embed.classList.toggle('hidden', kind !== 'embed');
     stage.classList.toggle('full', kind !== 'empty');
   }
-  function stopAll() {
-    if (hls) { hls.destroy(); hls = null; }
-    player.pause(); player.removeAttribute('src'); player.load();
-    embed.removeAttribute('src');
-    show('empty'); setError('');
+  function sysMsg(text) {
+    var d = document.createElement('div');
+    d.className = 'msg sys'; d.textContent = text;
+    $('chatBox').appendChild(d); $('chatBox').scrollTop = 1e9;
   }
-  function saveHistory(url) {
-    try {
-      var list = JSON.parse(localStorage.getItem('qj_hist') || '[]').filter(function (x) { return x !== url; });
-      list.unshift(url); list = list.slice(0, 6);
-      localStorage.setItem('qj_hist', JSON.stringify(list));
-      renderHistory(list);
-    } catch (e) {}
+  function addChat(m) {
+    var d = document.createElement('div');
+    d.className = 'msg' + (m.from === selfId ? ' me' : '');
+    var b = document.createElement('b'); b.textContent = m.nickname;
+    d.appendChild(b); d.appendChild(document.createTextNode(m.text));
+    $('chatBox').appendChild(d); $('chatBox').scrollTop = 1e9;
   }
-  function renderHistory(list) {
-    var box = $('history'); box.innerHTML = '';
-    (list || []).forEach(function (url, i) {
-      var b = document.createElement('button');
-      b.textContent = '↺ Film hore ' + (i + 1);
-      b.onclick = function () { $('url').value = url; play(); };
-      box.appendChild(b);
+
+  /* ---------- Room, invite link, joined status ---------- */
+  var params = new URLSearchParams(location.search);
+  var inviteCode = (params.get('room') || '').toUpperCase();
+  var myHostCode = '';
+  try { myHostCode = localStorage.getItem('qj_host_code') || ''; } catch (e) {}
+  var isGuest = !!inviteCode && inviteCode !== myHostCode;
+
+  function inviteUrl(code) { return location.origin + '/telegram?room=' + code; }
+  function renderPresence(r) {
+    var others = r.users.filter(function (u) { return u.id !== selfId; });
+    var box = $('presence');
+    if (others.length) {
+      box.className = 'joined';
+      box.textContent = '✅ Jacaylkaaga waa soo gashay ❤️ Hadda ' + r.users.length + ' qof ayaad qolka ku wada joogtaan.';
+    } else {
+      box.className = '';
+      box.textContent = '⏳ Wali qof ma soo gelin. Link-ga casuumadda hoose u dir — markay soo gasho, halkan ayaan kuu sheegayaa.';
+    }
+    var now = {};
+    r.users.forEach(function (u) { now[u.id] = u.nickname; });
+    Object.keys(now).forEach(function (id) {
+      if (id !== selfId && !knownUsers[id] && Object.keys(knownUsers).length) {
+        sysMsg('❤️ Jacaylkaaga waa soo gashay qolka');
+        if (navigator.vibrate) navigator.vibrate(200);
+      }
+    });
+    Object.keys(knownUsers).forEach(function (id) {
+      if (id !== selfId && !now[id]) sysMsg('👋 Jacaylkaaga waa ka baxday qolka');
+    });
+    knownUsers = now;
+  }
+  function entered(data) {
+    room = data.room; selfId = data.selfId;
+    $('joinGate').classList.add('hidden');
+    $('inviteLink').value = inviteUrl(room.code);
+    try { history.replaceState(null, '', '/telegram?room=' + room.code); } catch (e) {}
+    $('chatBox').innerHTML = '';
+    room.chat.forEach(addChat);
+    knownUsers = {};
+    renderPresence(room);
+    if (room.media) showMedia(room.media, room.playback);
+  }
+  function createRoom() {
+    socket.emit('create-room', { nickname: 'Mohammed', roomName: 'Qolka Jacaylka', adult: true }, function (r) {
+      if (r && r.ok) {
+        try { localStorage.setItem('qj_host_code', r.room.code); } catch (e) {}
+        entered(r);
+      } else $('presence').textContent = 'Qolka lama samayn karin. Bogga dib u fur.';
     });
   }
-  try { renderHistory(JSON.parse(localStorage.getItem('qj_hist') || '[]')); } catch (e) {}
+  function joinRoom(code) {
+    socket.emit('join-room', { nickname: 'Jacaylkeyga', roomCode: code, adultConfirmed: true }, function (r) {
+      if (r && r.ok) entered(r);
+      else if (isGuest) {
+        $('joinGate').classList.remove('hidden');
+        $('joinError').textContent = 'Qolkan waa dhammaaday ama code-ku waa khaldan yahay. Link cusub weydiiso qofkii ku casuumay.';
+        $('presence').textContent = 'Qolka lama helin.';
+      } else createRoom();
+    });
+  }
+  socket.on('connect', function () {
+    if (room) return;
+    if (isGuest) {
+      var confirmed = false;
+      try { confirmed = localStorage.getItem('qj_adult') === '1'; } catch (e) {}
+      if (confirmed) { $('adult').checked = true; joinRoom(inviteCode); }
+      else {
+        $('joinGate').classList.remove('hidden');
+        $('presence').textContent = '💌 Casuumad ayaad heshay — qolka gal si aad wadajir u daawataan.';
+      }
+    } else if (inviteCode && inviteCode === myHostCode) joinRoom(inviteCode);
+    else createRoom();
+  });
+  $('joinBtn').onclick = function () {
+    $('adult').checked = true;
+    try { localStorage.setItem('qj_adult', '1'); } catch (e) {}
+    joinRoom(inviteCode);
+  };
+  socket.on('room', function (r) { room = r; renderPresence(r); });
+  socket.on('chat', addChat);
 
-  function playStream(src, direct) {
+  $('copyBtn').onclick = function () {
+    var link = $('inviteLink').value;
+    function done() { $('copyBtn').textContent = '✅ Waa la koobiyeeyay'; setTimeout(function () { $('copyBtn').textContent = '📋 Koobiyee'; }, 2000); }
+    if (navigator.clipboard) navigator.clipboard.writeText(link).then(done, function () { $('inviteLink').select(); });
+    else { $('inviteLink').select(); document.execCommand('copy'); done(); }
+  };
+  $('shareBtn').onclick = function () {
+    var link = $('inviteLink').value;
+    if (navigator.share) navigator.share({ title: 'Qolka Jacaylka ❤️', text: 'Ka soo gal qolkeyga, wadajir aan u daawanno ❤️', url: link }).catch(function () {});
+    else $('copyBtn').click();
+  };
+
+  /* ---------- Chat ---------- */
+  function sendChat(text) {
+    var v = (text || '').trim();
+    if (!v) return;
+    if (!room) { sysMsg('Marka hore qolka gal, kadib farriin dir.'); return; }
+    socket.emit('chat', v);
+  }
+  $('chatBtn').onclick = function () { sendChat($('chatInput').value); $('chatInput').value = ''; };
+  $('chatInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('chatBtn').click(); });
+  document.querySelectorAll('[data-say]').forEach(function (b) {
+    b.onclick = function () { sendChat(b.getAttribute('data-say')); };
+  });
+  var questions = [
+    'Haddii aan hadda wada joogno, maxaad samayn lahayd? ❤️',
+    'Hal eray oo jacaylkeena qeexa? 💌',
+    'Meesha aad rabto inaan wada tagno waa xaggee? 🌍',
+    'Maxaa ugu horreeya ee aad igu jeclaatay? ❤️',
+    'Haddii aad hal maalin ila joogto, maxaan wada samayn lahayn? 🥺',
+    'Heesta aad markaad i xusuusato dhageysato waa tee? 🎵',
+    'Maxaad rabtaa inaan mustaqbalka wada dhisno? 💌'
+  ];
+  $('loveQ').onclick = function () {
+    sendChat('💌 Su\\'aal jacayl: ' + questions[Math.floor(Math.random() * questions.length)]);
+  };
+
+  /* ---------- Film ---------- */
+  function showMedia(media, playback) {
+    if (!media) { stopLocal(); return; }
+    if (media.type === 'embed') { show('embed'); embed.src = media.src; return; }
+    playStream(media.src, media.src, playback);
+  }
+  function playStream(src, direct, playback) {
     show('video');
     var isHls = /\\.m3u8/i.test(direct || '') || /mpegurl/i.test(direct || '');
     if (hls) { hls.destroy(); hls = null; }
@@ -133,9 +302,32 @@ module.exports = `<!DOCTYPE html>
       });
     } else {
       player.src = src;
+      var startAt = playback ? playback.time + (playback.playing ? (Date.now() - playback.at) / 1000 : 0) : 0;
+      if (startAt > 2) player.addEventListener('loadedmetadata', function () { player.currentTime = startAt; }, { once: true });
       player.play().catch(function () {});
     }
   }
+  function stopLocal() {
+    if (hls) { hls.destroy(); hls = null; }
+    player.pause(); player.removeAttribute('src'); player.load();
+    embed.removeAttribute('src');
+    show('empty');
+  }
+  socket.on('media', function (m) { setError(''); showMedia(m, { playing: true, time: 0, at: Date.now() }); });
+  socket.on('playback', function (p) {
+    if (player.classList.contains('hidden')) return;
+    applyingRemote = true;
+    var target = p.time + (p.playing ? (Date.now() - p.at) / 1000 : 0);
+    if (Math.abs(player.currentTime - target) > 1.5) player.currentTime = target;
+    if (p.playing) player.play().catch(function () {}); else player.pause();
+    setTimeout(function () { applyingRemote = false; }, 300);
+  });
+  ['play', 'pause', 'seeked'].forEach(function (ev) {
+    player.addEventListener(ev, function () {
+      if (applyingRemote || player.classList.contains('hidden') || !room) return;
+      socket.emit('playback', { playing: !player.paused, time: player.currentTime });
+    });
+  });
 
   function play() {
     var url = $('url').value.trim();
@@ -153,24 +345,23 @@ module.exports = `<!DOCTYPE html>
           setError((res.j && res.j.error) || 'Link-ga lama furi karin.');
           return;
         }
-        saveHistory(url);
-        if (res.j.type === 'embed') { show('embed'); embed.src = res.j.src; }
-        else playStream(res.j.src, res.j.direct);
+        /* Clear the pasted link so the source website is never shown. */
+        $('url').value = '';
+        if (room) socket.emit('set-media', { type: res.j.type, src: res.j.src });
+        else showMedia({ type: res.j.type, src: res.j.src }, null);
       })
       .catch(function () {
         loading(false);
         setError('Server-ku ma jawaabin. Internet-kaaga hubi, kadib mar kale isku day.');
       });
   }
-
   /* Never leave a silent black screen: if the stream is refused, say so
      and try the site's own player inside this page once. */
-  var triedFrame = false;
   player.addEventListener('error', function () {
     if (!lastUrl || player.classList.contains('hidden')) return;
     if (!triedFrame) {
       triedFrame = true;
-      setError('Stream-kii tooska ahaa waa la xannibay. Hadda player-kii website-ka ayaan gudaha halkan ka furayaa…');
+      setError('Stream-kii tooska ahaa waa la xannibay. Hadda player-kii film-ka ayaan gudaha halkan ka furayaa…');
       show('embed'); embed.src = lastUrl;
     } else {
       setError('Film-kan halkan kama socon karo — website-ku wuu xannibay. Link film oo toos ah (mp4/m3u8) ama YouTube isku day.');
@@ -179,14 +370,9 @@ module.exports = `<!DOCTYPE html>
 
   $('playBtn').onclick = play;
   $('url').addEventListener('keydown', function (e) { if (e.key === 'Enter') play(); });
-  $('stopBtn').onclick = stopAll;
-  $('frameBtn').onclick = function () {
-    var url = $('url').value.trim() || lastUrl;
-    if (!url) { setError('Marka hore link geli.'); return; }
-    if (!$('adult').checked) { setError('Marka hore xaqiiji inaad 18+ tahay (sanduuqa calaamadee).'); return; }
-    if (!/^https?:\\/\\//i.test(url)) url = 'https://' + url;
-    setError('Haddii shaashaddu madoobaato, website-kani wuu diiday in gudaha app kale laga furo — taasi waa xannibaad website-ka, ma aha qalad telefoonkaaga.');
-    show('embed'); embed.src = url;
+  $('stopBtn').onclick = function () {
+    setError('');
+    if (room) socket.emit('set-media', null); else stopLocal();
   };
   $('fsBtn').onclick = function () {
     if (tg && tg.requestFullscreen) { try { tg.requestFullscreen(); return; } catch (e) {} }
@@ -195,7 +381,6 @@ module.exports = `<!DOCTYPE html>
     else if (player.webkitEnterFullscreen) player.webkitEnterFullscreen();
   };
 
-  var params = new URLSearchParams(location.search);
   var startUrl = params.get('url') || (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
   if (startUrl) {
     try { startUrl = decodeURIComponent(startUrl); } catch (e) {}

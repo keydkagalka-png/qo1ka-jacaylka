@@ -23,11 +23,12 @@ module.exports = `<!DOCTYPE html>
   header { padding: 14px 16px 10px; display: flex; align-items: center; gap: 8px; }
   header .heart { color: #ff4d7e; font-size: 24px; }
   header h1 { font-size: 19px; }
-  header .badge { margin-left: auto; background: #ff4d7e; color: #fff; font-size: 11px;
+  header .badge { margin-left: 8px; background: #ff4d7e; color: #fff; font-size: 11px;
                   font-weight: 700; padding: 3px 8px; border-radius: 20px; }
-  #presence { margin: 0 16px 12px; padding: 12px 14px; border-radius: 14px; font-size: 15px;
-              font-weight: 600; line-height: 1.45; background: #2a1844; color: #e6d9f2; }
-  #presence.joined { background: #123d28; color: #b9f4d2; }
+  #topActions { display: flex; gap: 8px; margin: 0 16px 12px; }
+  #countBadge { margin-left: auto; background: #2a1844; color: #e6d9f2; font-size: 13px;
+                font-weight: 800; padding: 4px 10px; border-radius: 20px; }
+  #countBadge.joined { background: #123d28; color: #b9f4d2; }
   #stage { position: relative; width: 100%; aspect-ratio: 16/9; background: #000;
            display: flex; align-items: center; justify-content: center; }
   #stage.full { aspect-ratio: auto; height: 62dvh; }
@@ -81,8 +82,12 @@ module.exports = `<!DOCTYPE html>
 </head>
 <body>
 <div class="wrap">
-<header><span class="heart">♥</span><h1>Qolka Jacaylka</h1><span class="badge">18+</span></header>
-<div id="presence">⏳ Qolka waa la diyaarinayaa…</div>
+<header><span class="heart">♥</span><h1>Qolka Jacaylka</h1><span id="countBadge">👤 0</span><span class="badge">18+</span></header>
+<div id="topActions">
+  <button id="copyBtn">📋 Koobiyee</button>
+  <button id="shareBtn">↗ Wadaag</button>
+</div>
+<input id="inviteLink" type="text" readonly class="hidden" value="">
 <section id="joinGate" class="card hidden">
   <h2>Ku soo dhawoow ❤️</h2>
   <p>Qof ayaa kugu casuumay inaad wadajir u daawataan. Xaqiiji inaad 18+ tahay si aad u gasho qolka.</p>
@@ -108,16 +113,6 @@ module.exports = `<!DOCTYPE html>
   </div>
   <p id="error"></p>
 
-  <section class="card" id="shareCard">
-    <h2>💌 Casuun jacaylkaaga</h2>
-    <p>Qolku wuu fiicnaanayaa marka qof kula joogo. Link-gan u dir, si toos ah ayay u soo gelaysaa qolkaaga.</p>
-    <input id="inviteLink" type="text" readonly value="Link-ga waa la diyaarinayaa…">
-    <div class="row">
-      <button id="copyBtn">📋 Koobiyee</button>
-      <button id="shareBtn">↗ Wadaag</button>
-    </div>
-    <p class="hint" style="margin-top:10px">Link-ga ku dheji WhatsApp, Telegram ama app kasta oo farriin ah.</p>
-  </section>
 
   <section class="card">
     <h2>💬 Sheekada qolka</h2>
@@ -181,13 +176,13 @@ module.exports = `<!DOCTYPE html>
   function inviteUrl(code) { return location.origin + '/telegram?room=' + code; }
   function renderPresence(r) {
     var others = r.users.filter(function (u) { return u.id !== selfId; });
-    var box = $('presence');
+    var badge = $('countBadge');
     if (others.length) {
-      box.className = 'joined';
-      box.textContent = '✅ Jacaylkaaga waa soo gashay ❤️ Hadda ' + r.users.length + ' qof ayaad qolka ku wada joogtaan.';
+      badge.className = 'joined';
+      badge.textContent = '👥 ' + r.users.length;
     } else {
-      box.className = '';
-      box.textContent = '⏳ Wali qof ma soo gelin. Link-ga casuumadda hoose u dir — markay soo gasho, halkan ayaan kuu sheegayaa.';
+      badge.className = '';
+      badge.textContent = '👤 0';
     }
     var now = {};
     r.users.forEach(function (u) { now[u.id] = u.nickname; });
@@ -218,7 +213,7 @@ module.exports = `<!DOCTYPE html>
       if (r && r.ok) {
         try { localStorage.setItem('qj_host_code', r.room.code); } catch (e) {}
         entered(r);
-      } else $('presence').textContent = 'Qolka lama samayn karin. Bogga dib u fur.';
+      } else sysMsg('Qolka lama samayn karin. Bogga dib u fur.');
     });
   }
   function joinRoom(code) {
@@ -227,7 +222,7 @@ module.exports = `<!DOCTYPE html>
       else if (isGuest) {
         $('joinGate').classList.remove('hidden');
         $('joinError').textContent = 'Qolkan waa dhammaaday ama code-ku waa khaldan yahay. Link cusub weydiiso qofkii ku casuumay.';
-        $('presence').textContent = 'Qolka lama helin.';
+        sysMsg('Qolka lama helin.');
       } else createRoom();
     });
   }
@@ -239,7 +234,7 @@ module.exports = `<!DOCTYPE html>
       if (confirmed) { $('adult').checked = true; joinRoom(inviteCode); }
       else {
         $('joinGate').classList.remove('hidden');
-        $('presence').textContent = '💌 Casuumad ayaad heshay — qolka gal si aad wadajir u daawataan.';
+        sysMsg('💌 Casuumad ayaad heshay — qolka gal si aad wadajir u daawataan.');
       }
     } else if (inviteCode && inviteCode === myHostCode) joinRoom(inviteCode);
     else createRoom();

@@ -16,6 +16,8 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '64kb' }));
 const page = require('./page');
 app.get(['/', '/room/:code'], (_req, res) => res.type('html').send(page));
+const telegramPage = require('./telegram');
+app.get(['/telegram', '/mini'], (_req, res) => res.type('html').send(telegramPage));
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
 app.get('/health', (_req, res) => res.json({ ok: true, app: 'qolka-jacaylka' }));
 

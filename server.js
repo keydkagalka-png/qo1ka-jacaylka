@@ -117,6 +117,11 @@ function embedFor(u) {
     return `https://www.dailymotion.com/embed/video/${u.pathname.slice(1)}?autoplay=1`;
   if (h === 'twitch.tv' && u.pathname.length > 1)
     return `https://player.twitch.tv/?channel=${encodeURIComponent(u.pathname.slice(1))}&parent=${encodeURIComponent(process.env.PUBLIC_HOST || 'localhost')}&autoplay=true`;
+  /* Eporner's direct mp4 host refuses the room server (403, verified
+     2026-12-23), but its official embed page allows framing (no
+     X-Frame-Options), so the film plays from the viewer's own phone. */
+  if (h === 'eporner.com' && (m = u.pathname.match(/^\/(?:video-|embed\/)([A-Za-z0-9]+)/)))
+    return `https://www.eporner.com/embed/${m[1]}/`;
   return null;
 }
 const isDirectMedia = u => /\.(mp4|webm|mov|m4v|ogv|m3u8)(\?|$)/i.test(u.href);

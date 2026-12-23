@@ -112,9 +112,9 @@ module.exports = `<!DOCTYPE html>
   }
   function renderHistory(list) {
     var box = $('history'); box.innerHTML = '';
-    (list || []).forEach(function (url) {
+    (list || []).forEach(function (url, i) {
       var b = document.createElement('button');
-      b.textContent = '↺ ' + url;
+      b.textContent = '↺ Film hore ' + (i + 1);
       b.onclick = function () { $('url').value = url; play(); };
       box.appendChild(b);
     });
@@ -142,7 +142,7 @@ module.exports = `<!DOCTYPE html>
     if (!url) { setError('Marka hore link geli.'); return; }
     if (!$('adult').checked) { setError('Marka hore xaqiiji inaad 18+ tahay (sanduuqa calaamadee).'); return; }
     if (!/^https?:\\/\\//i.test(url)) url = 'https://' + url;
-    lastUrl = url; setError(''); loading(true);
+    lastUrl = url; triedFrame = false; setError(''); loading(true);
     fetch('/api/resolve', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: url })
@@ -162,6 +162,20 @@ module.exports = `<!DOCTYPE html>
         setError('Server-ku ma jawaabin. Internet-kaaga hubi, kadib mar kale isku day.');
       });
   }
+
+  /* Never leave a silent black screen: if the stream is refused, say so
+     and try the site's own player inside this page once. */
+  var triedFrame = false;
+  player.addEventListener('error', function () {
+    if (!lastUrl || player.classList.contains('hidden')) return;
+    if (!triedFrame) {
+      triedFrame = true;
+      setError('Stream-kii tooska ahaa waa la xannibay. Hadda player-kii website-ka ayaan gudaha halkan ka furayaa…');
+      show('embed'); embed.src = lastUrl;
+    } else {
+      setError('Film-kan halkan kama socon karo — website-ku wuu xannibay. Link film oo toos ah (mp4/m3u8) ama YouTube isku day.');
+    }
+  }, true);
 
   $('playBtn').onclick = play;
   $('url').addEventListener('keydown', function (e) { if (e.key === 'Enter') play(); });

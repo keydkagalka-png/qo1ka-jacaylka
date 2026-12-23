@@ -103,7 +103,7 @@ module.exports = `<!DOCTYPE html>
 </section>
 <main>
   <div class="row">
-    <input id="url" type="url" inputmode="url" autocomplete="off" placeholder="Ku dheji link film…">
+    <input id="url" type="url" inputmode="url" autocomplete="off" placeholder="" aria-label="Link film">
     <button id="playBtn" class="primary">▶ Daar</button>
   </div>
   <label class="check"><input type="checkbox" id="adult"> Waxaan xaqiijinayaa inaan 18+ ahay</label>

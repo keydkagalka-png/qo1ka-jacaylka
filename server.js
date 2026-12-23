@@ -201,12 +201,12 @@ app.post('/api/resolve', async (req, res) => {
        Fall back to opening the original link inside the room from the
        viewer's own phone, which is often not blocked. The client warns
        plainly if the screen still stays black (framing blocked). */
-    return res.json({ type: 'embed', src: u.href, fallback: true, status: page.status });
+    return res.json({ type: 'stream', src: u.href, direct: u.href, fallback: true, status: page.status });
   } catch (e) {
     if (/^https?:\/\//i.test(raw)) {
       try {
         const u = await assertPublicUrl(raw);
-        return res.json({ type: 'embed', src: u.href, fallback: true });
+        return res.json({ type: 'stream', src: u.href, direct: u.href, fallback: true });
       } catch { /* fall through to the plain error */ }
     }
     return res.status(422).json({ error: e.message || 'Link-ga lama furi karin.' });

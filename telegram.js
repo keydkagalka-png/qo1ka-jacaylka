@@ -287,6 +287,7 @@ module.exports = `<!DOCTYPE html>
   /* ---------- Film ---------- */
   function showMedia(media, playback) {
     if (!media) { stopLocal(); return; }
+    if (media.type === 'stream' && media.src.indexOf('/api/proxy') !== 0) lastUrl = media.src;
     if (media.type === 'embed') { show('embed'); embed.src = media.src; return; }
     playStream(media.src, media.src, playback);
   }

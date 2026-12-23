@@ -347,6 +347,7 @@ module.exports = `<!DOCTYPE html>
         }
         /* Clear the pasted link so the source website is never shown. */
         $('url').value = '';
+        if (res.j.fallback) setError('Website-ku server-ka qolka wuu xannibay, markaa telefoonkaaga ayaan si toos ah uga furayaa gudaha qolka. Haddii shaashaddu madoobaato, website-kani gudaha laguma furi karo — link kale isku day.');
         if (room) socket.emit('set-media', { type: res.j.type, src: res.j.src });
         else showMedia({ type: res.j.type, src: res.j.src }, null);
       })

@@ -168,8 +168,9 @@ app.post('/api/resolve', async (req, res) => {
   const hits = (resolveHits.get(ip) || []).filter(t => now - t < 60000);
   if (hits.length >= 20) return res.status(429).json({ error: 'Wax yar sug, kadib mar kale isku day.' });
   hits.push(now); resolveHits.set(ip, hits);
+  let raw = '';
   try {
-    let raw = String(req.body?.url || '').trim();
+    raw = String(req.body?.url || '').trim();
     if (!raw) return res.status(400).json({ error: 'Link geli.' });
     if (!/^https?:\/\//i.test(raw)) raw = 'https://' + raw;
     const u = await assertPublicUrl(raw);
@@ -196,13 +197,18 @@ app.post('/api/resolve', async (req, res) => {
     }
     const player = players[0];
     if (player) return res.json({ type: 'embed', src: player });
-    if ([401, 403, 429, 503].includes(page.status)) return res.status(422).json({
-      error: `Website-kani wuu xannibay server-ka qolka (${page.status}), markaa filmkiisa halkan lagama soo qaadi karo. Isku day link film oo toos ah (mp4/m3u8), YouTube, ama isticmaal Wadaag shaashad.`
-    });
-    return res.status(422).json({
-      error: 'Website-kani stream film oo toos ah ma soo bandhigin, gudaha qolkanana laguma furi karo. Isku day link film oo toos ah (mp4/m3u8), YouTube, ama isticmaal Wadaag shaashad.'
-    });
+    /* The site blocked this server (e.g. 403) or exposed no stream.
+       Fall back to opening the original link inside the room from the
+       viewer's own phone, which is often not blocked. The client warns
+       plainly if the screen still stays black (framing blocked). */
+    return res.json({ type: 'embed', src: u.href, fallback: true, status: page.status });
   } catch (e) {
+    if (/^https?:\/\//i.test(raw)) {
+      try {
+        const u = await assertPublicUrl(raw);
+        return res.json({ type: 'embed', src: u.href, fallback: true });
+      } catch { /* fall through to the plain error */ }
+    }
     return res.status(422).json({ error: e.message || 'Link-ga lama furi karin.' });
   }
 });

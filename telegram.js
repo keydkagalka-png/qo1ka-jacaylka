@@ -400,7 +400,7 @@ module.exports = `<!DOCTYPE html>
       triedFrame = true;
       setError('Stream-kii tooska ahaa waa la xannibay. Hadda player-kii film-ka ayaan gudaha halkan ka furayaa…');
       show('embed');
-      var epId = lastUrl.match(/eporner\.com\/(?:video-|embed\/)([A-Za-z0-9]+)/);
+      var epId = lastUrl.match(/eporner[.]com[/](?:video-|embed[/])([A-Za-z0-9]+)/);
       embed.src = epId ? 'https://www.eporner.com/embed/' + epId[1] + '/' : lastUrl;
     } else {
       stopLocal();

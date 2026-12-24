@@ -31,8 +31,8 @@ module.exports = `<!DOCTYPE html>
   #countBadge.joined { background: #123d28; color: #b9f4d2; }
   #stage { position: relative; width: 100%; aspect-ratio: 16/9; background: #000;
            display: flex; align-items: center; justify-content: center; }
-  #stage.full { aspect-ratio: 16/9; max-height: 58dvh; }
-  video, iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+  #stage.full { aspect-ratio: 16/9; }
+  video, iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; object-fit: contain; }
   .hidden { display: none !important; }
   /* Covers the source player's title/download bar so only the film shows. */
   #topCover { position: absolute; top: 0; left: 0; right: 0; height: 58px;
@@ -77,11 +77,22 @@ module.exports = `<!DOCTYPE html>
   #chatBtn { flex: none; width: 52px; height: 52px; min-height: 52px; border-radius: 50%;
              background: #ffd60a; color: #1a1a1a; font-size: 20px; padding: 0; }
   #joinGate { margin: 0 16px 12px; text-align: center; }
+  #playBtn { flex: none; min-width: 104px; min-height: 52px; font-size: 17px; }
+  #toast { position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top)); z-index: 50;
+           transform: translate(-50%, -140%); transition: transform .35s ease;
+           width: min(92vw, 480px); background: #2a1844; color: #fff; border: 1px solid #ff4d7e;
+           border-radius: 16px; padding: 12px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.55);
+           font-size: 15px; line-height: 1.4; cursor: pointer; }
+  #toast.show { transform: translate(-50%, 0); }
+  #toast b { color: #ffd166; display: block; font-size: 13px; margin-bottom: 2px; }
+  .chatRow { position: sticky; bottom: calc(8px + env(safe-area-inset-bottom));
+             background: #241040; padding-top: 8px; }
   #joinGate button { width: 100%; margin-top: 12px; }
 </style>
 </head>
 <body>
 <div class="wrap">
+<div id="toast" role="alert"></div>
 <header><span class="heart">♥</span><h1>Qolka Jacaylka</h1><span id="countBadge">👤 0</span><span class="badge">18+</span></header>
 <div id="topActions">
   <button id="copyBtn">📋 Koobiyee</button>
@@ -114,7 +125,7 @@ module.exports = `<!DOCTYPE html>
   </div>
 
 
-  <section class="card">
+  <section class="card" id="chatCard">
     <h2>💬 Sheekada qolka</h2>
     <div id="chatBox"></div>
     <div class="chips">
@@ -122,7 +133,7 @@ module.exports = `<!DOCTYPE html>
       <button data-say="Waan kuu xiisay 🥺">Waan kuu xiisay 🥺</button>
       <button id="loveQ">💌 Su'aal jacayl</button>
     </div>
-    <div class="row">
+    <div class="row chatRow">
       <input id="chatInput" type="text" placeholder="Qor farriin…" maxlength="500">
       <button id="chatBtn" aria-label="Dir">➤</button>
     </div>
@@ -135,7 +146,7 @@ module.exports = `<!DOCTYPE html>
   if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
   var $ = function (id) { return document.getElementById(id); };
   var player = $('player'), embed = $('embed'), stage = $('stage');
-  var hls = null, lastUrl = '', triedFrame = false, applyingRemote = false;
+  var hls = null, lastUrl = '', triedFrame = false, applyingRemote = false, lastMediaKey = '', lastMediaAt = 0;
   var socket = io(), selfId = null, room = null, knownUsers = {};
 
   try { if (localStorage.getItem('qj_adult') === '1') $('adult').checked = true; } catch (e) {}
@@ -157,12 +168,28 @@ module.exports = `<!DOCTYPE html>
     d.className = 'msg sys'; d.textContent = text;
     $('chatBox').appendChild(d); $('chatBox').scrollTop = 1e9;
   }
-  function addChat(m) {
+  var toastTimer = null;
+  function toast(title, text) {
+    var el = $('toast');
+    el.innerHTML = '';
+    var b = document.createElement('b'); b.textContent = title;
+    el.appendChild(b); el.appendChild(document.createTextNode(text));
+    el.classList.add('show');
+    if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, 4500);
+  }
+  $('toast').onclick = function () {
+    $('toast').classList.remove('show');
+    $('chatCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  function addChat(m, silent) {
     var d = document.createElement('div');
     d.className = 'msg' + (m.from === selfId ? ' me' : '');
     var b = document.createElement('b'); b.textContent = m.nickname;
     d.appendChild(b); d.appendChild(document.createTextNode(m.text));
     $('chatBox').appendChild(d); $('chatBox').scrollTop = 1e9;
+    if (!silent && m.from !== selfId) toast('💬 Farriin cusub — ' + m.nickname, m.text);
   }
 
   /* ---------- Room, invite link, joined status ---------- */
@@ -188,6 +215,7 @@ module.exports = `<!DOCTYPE html>
     Object.keys(now).forEach(function (id) {
       if (id !== selfId && !knownUsers[id] && Object.keys(knownUsers).length) {
         sysMsg('❤️ Jacaylkaaga waa soo gashay qolka');
+        toast('❤️ Jacaylkaaga waa soo gashay', 'Hadda wadajir ayaad qolka ku joogtaan.');
         if (navigator.vibrate) navigator.vibrate(200);
       }
     });
@@ -202,7 +230,7 @@ module.exports = `<!DOCTYPE html>
     $('inviteLink').value = inviteUrl(room.code);
     try { history.replaceState(null, '', '/telegram?room=' + room.code); } catch (e) {}
     $('chatBox').innerHTML = '';
-    room.chat.forEach(addChat);
+    room.chat.forEach(function (m) { addChat(m, true); });
     knownUsers = {};
     renderPresence(room);
     if (room.media) showMedia(room.media, room.playback);
@@ -244,7 +272,7 @@ module.exports = `<!DOCTYPE html>
     joinRoom(inviteCode);
   };
   socket.on('room', function (r) { room = r; renderPresence(r); });
-  socket.on('chat', addChat);
+  socket.on('chat', function (m) { addChat(m, false); });
 
   $('copyBtn').onclick = function () {
     var link = $('inviteLink').value;
@@ -313,7 +341,12 @@ module.exports = `<!DOCTYPE html>
     embed.removeAttribute('src');
     show('empty');
   }
-  socket.on('media', function (m) { setError(''); showMedia(m, { playing: true, time: 0, at: Date.now() }); });
+  socket.on('media', function (m) {
+    var key = m ? m.type + '|' + m.src : '';
+    if (key && key === lastMediaKey && Date.now() - lastMediaAt < 4000) return;
+    lastMediaKey = key; lastMediaAt = Date.now();
+    setError(''); showMedia(m, { playing: true, time: 0, at: Date.now() });
+  });
   socket.on('playback', function (p) {
     if (player.classList.contains('hidden')) return;
     applyingRemote = true;
@@ -348,8 +381,11 @@ module.exports = `<!DOCTYPE html>
         /* Clear the pasted link so the source website is never shown. */
         $('url').value = '';
         if (res.j.fallback) setError('Website-ku server-ka qolka wuu xannibay, markaa telefoonkaaga ayaan si toos ah uga furayaa gudaha qolka. Haddii shaashaddu madoobaato, website-kani gudaha laguma furi karo — link kale isku day.');
+        /* Show it here at once — Daar must work even if the room socket
+           is reconnecting — then share it with the room. */
+        lastMediaKey = res.j.type + '|' + res.j.src; lastMediaAt = Date.now();
+        showMedia({ type: res.j.type, src: res.j.src }, { playing: true, time: 0, at: Date.now() });
         if (room) socket.emit('set-media', { type: res.j.type, src: res.j.src });
-        else showMedia({ type: res.j.type, src: res.j.src }, null);
       })
       .catch(function () {
         loading(false);

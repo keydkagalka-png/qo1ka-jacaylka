@@ -174,12 +174,6 @@ app.post('/api/resolve', async (req, res) => {
     if (!raw) return res.status(400).json({ error: 'Link geli.' });
     if (!/^https?:\/\//i.test(raw)) raw = 'https://' + raw;
     const u = await assertPublicUrl(raw);
-    const ep = /(^|\.)eporner\.com$/i.test(u.hostname) &&
-      u.pathname.match(/\/(?:video-|embed\/)([A-Za-z0-9]+)/);
-    if (ep) {
-      const mp4 = `https://gvideo.eporner.com/${ep[1]}/${ep[1]}.mp4`;
-      return res.json({ type: 'stream', src: mp4, direct: mp4 });
-    }
     const embed = embedFor(u);
     if (embed) return res.json({ type: 'embed', src: embed });
     /* AZNude player pages (/azncdn/<hash>/<hash>-hi.html) show the title,

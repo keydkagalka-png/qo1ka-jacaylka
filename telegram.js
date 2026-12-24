@@ -31,7 +31,7 @@ module.exports = `<!DOCTYPE html>
   #countBadge.joined { background: #123d28; color: #b9f4d2; }
   #stage { position: relative; width: 100%; aspect-ratio: 16/9; background: #000;
            display: flex; align-items: center; justify-content: center; }
-  #stage.full { aspect-ratio: auto; height: 62dvh; }
+  #stage.full { aspect-ratio: 16/9; max-height: 58dvh; }
   video, iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
   .hidden { display: none !important; }
   /* Covers the source player's title/download bar so only the film shows. */
@@ -107,11 +107,11 @@ module.exports = `<!DOCTYPE html>
     <button id="playBtn" class="primary">▶ Daar</button>
   </div>
   <label class="check"><input type="checkbox" id="adult"> Waxaan xaqiijinayaa inaan 18+ ahay</label>
+  <p id="error"></p>
   <div class="row">
     <button id="fsBtn" style="flex:1">⛶ Shaashad buuxda</button>
     <button id="stopBtn" style="flex:1">× Xir film-ka</button>
   </div>
-  <p id="error"></p>
 
 
   <section class="card">
@@ -365,7 +365,9 @@ module.exports = `<!DOCTYPE html>
       setError('Stream-kii tooska ahaa waa la xannibay. Hadda player-kii film-ka ayaan gudaha halkan ka furayaa…');
       show('embed'); embed.src = lastUrl;
     } else {
-      setError('Film-kan halkan kama socon karo — website-ku wuu xannibay. Link film oo toos ah (mp4/m3u8) ama YouTube isku day.');
+      stopLocal();
+      $('empty').innerHTML = '<div class="big">♥</div>Film-kan halkan kama socon karo — website-ku wuu xannibay.<br>Link kale hoos ku dheji oo <b>▶ Daar</b> taabo.';
+      setError('Film-kan halkan kama socon karo — website-ku wuu xannibay. Link kale isku day.');
     }
   }, true);
 

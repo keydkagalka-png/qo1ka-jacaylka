@@ -440,7 +440,7 @@ module.exports = `<!DOCTYPE html>
   $('pauseBtn').onclick = function () {
     var playing = !player.classList.contains('hidden') && !player.paused;
     sendControl(playing ? 'pause' : 'play');
-    toast(playing ? '⏸ Pause' : '▶ Play', 'Labadiinaba waa idiin istaagay/soconayaa.');
+    toast(playing ? '⏸ Pause' : '▶ Play', player.classList.contains('hidden') ? 'Jacaylkaaga waa loo sheegay.' : 'Labadiinaba waa idiin istaagay/soconayaa.');
   };
   $('backBtn').onclick = function () { sendControl('back10'); };
   $('fwdBtn').onclick = function () { sendControl('fwd10'); };

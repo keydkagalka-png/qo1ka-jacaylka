@@ -120,6 +120,11 @@ module.exports = `<!DOCTYPE html>
   <label class="check"><input type="checkbox" id="adult"> Waxaan xaqiijinayaa inaan 18+ ahay</label>
   <p id="error"></p>
   <div class="row">
+    <button id="backBtn" style="flex:1">⏪ 10s</button>
+    <button id="pauseBtn" style="flex:1.4">⏯ Play / Pause</button>
+    <button id="fwdBtn" style="flex:1">10s ⏩</button>
+  </div>
+  <div class="row">
     <button id="fsBtn" style="flex:1">⛶ Shaashad buuxda</button>
     <button id="stopBtn" style="flex:1">× Xir film-ka</button>
   </div>
@@ -220,7 +225,10 @@ module.exports = `<!DOCTYPE html>
       }
     });
     Object.keys(knownUsers).forEach(function (id) {
-      if (id !== selfId && !now[id]) sysMsg('👋 Jacaylkaaga waa ka baxday qolka');
+      if (id !== selfId && !now[id]) {
+        sysMsg('👋 Jacaylkaaga waa ka baxday qolka');
+        toast('👋 Jacaylkaaga waa ka baxday', 'Qolka way ka baxday. Link-ga mar kale u dir haddii aad rabto inay soo noqoto.');
+      }
     });
     knownUsers = now;
   }
@@ -346,6 +354,8 @@ module.exports = `<!DOCTYPE html>
     if (key && key === lastMediaKey && Date.now() - lastMediaAt < 4000) return;
     lastMediaKey = key; lastMediaAt = Date.now();
     setError(''); showMedia(m, { playing: true, time: 0, at: Date.now() });
+    if (m) toast('🎬 Film cusub', 'Jacaylkaaga film cusub ayay daaray — wadajir ayaad u daawanaysaan.');
+    else toast('× Film-ka waa la xiray', 'Jacaylkaaga film-kii way xirtay.');
   });
   socket.on('playback', function (p) {
     if (player.classList.contains('hidden')) return;
@@ -418,6 +428,35 @@ module.exports = `<!DOCTYPE html>
     }
   }, true);
 
+  function sendControl(action) {
+    if (!player.classList.contains('hidden')) {
+      if (action === 'pause') player.pause();
+      else if (action === 'play') player.play().catch(function () {});
+      else if (action === 'back10') player.currentTime = Math.max(0, player.currentTime - 10);
+      else if (action === 'fwd10') player.currentTime = player.currentTime + 10;
+    }
+    if (room) socket.emit('control', { action: action, time: player.currentTime || 0 });
+  }
+  $('pauseBtn').onclick = function () {
+    var playing = !player.classList.contains('hidden') && !player.paused;
+    sendControl(playing ? 'pause' : 'play');
+    toast(playing ? '⏸ Pause' : '▶ Play', 'Labadiinaba waa idiin istaagay/soconayaa.');
+  };
+  $('backBtn').onclick = function () { sendControl('back10'); };
+  $('fwdBtn').onclick = function () { sendControl('fwd10'); };
+  socket.on('control', function (c) {
+    var names = { play: '▶ Jacaylkaaga film-ka way daaray', pause: '⏸ Jacaylkaaga film-ka way pause-gareysay',
+                  back10: '⏪ Jacaylkaaga 10s dib ayay u celisay', fwd10: '⏩ Jacaylkaaga 10s hore ayay u socodsiisay' };
+    toast(names[c.action] || '🎬 Film-ka', 'Wadajir ayaad u daawanaysaan, isku meel.');
+    if (!player.classList.contains('hidden')) {
+      applyingRemote = true;
+      if (c.action === 'pause') player.pause();
+      else if (c.action === 'play') player.play().catch(function () {});
+      else if (c.action === 'back10') player.currentTime = Math.max(0, player.currentTime - 10);
+      else if (c.action === 'fwd10') player.currentTime = player.currentTime + 10;
+      setTimeout(function () { applyingRemote = false; }, 300);
+    }
+  });
   $('playBtn').onclick = play;
   $('url').addEventListener('keydown', function (e) { if (e.key === 'Enter') play(); });
   $('stopBtn').onclick = function () {

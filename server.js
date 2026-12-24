@@ -348,6 +348,16 @@ io.on('connection', socket => {
     room.playback = { playing: true, time: 0, at: Date.now() };
     io.to(joined).emit('media', room.media);
   });
+  socket.on('control', ({ action, time } = {}) => {
+    if (!joined) return;
+    const room = rooms.get(joined); if (!room) return;
+    const a = clean(action, 20);
+    if (!['play', 'pause', 'back10', 'fwd10'].includes(a)) return;
+    socket.to(joined).emit('control', {
+      action: a, time: Number(time) || 0,
+      nickname: room.users.get(socket.id)?.nickname || 'Martida'
+    });
+  });
   socket.on('playback', ({ playing, time } = {}) => {
     if (!joined) return;
     const room = rooms.get(joined); if (!room) return;

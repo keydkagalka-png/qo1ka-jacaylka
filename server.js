@@ -321,6 +321,10 @@ io.on('connection', socket => {
     }
     if (room.adult && !adultConfirmed) return ack?.({ ok: false, error: 'Qolkani waa 18+. Xaqiiji inaad 18+ tahay.' });
     leave();
+    /* Drop a ghost of the same person from a dropped phone connection. */
+    for (const [id, u] of room.users) {
+      if (u.nickname === (clean(nickname, 30) || 'Martida')) room.users.delete(id);
+    }
     room.users.set(socket.id, { id: socket.id, nickname: clean(nickname, 30) || 'Martida' });
     joined = c; socket.join(c);
     ack?.({ ok: true, room: publicRoom(room), selfId: socket.id });

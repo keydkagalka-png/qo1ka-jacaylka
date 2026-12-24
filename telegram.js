@@ -252,7 +252,7 @@ module.exports = `<!DOCTYPE html>
     });
   }
   function joinRoom(code) {
-    socket.emit('join-room', { nickname: 'Jacaylkeyga', roomCode: code, adultConfirmed: true }, function (r) {
+    socket.emit('join-room', { nickname: isGuest ? 'Jacaylkeyga' : 'Mohammed', roomCode: code, adultConfirmed: true }, function (r) {
       if (r && r.ok) entered(r);
       else if (isGuest) {
         $('joinGate').classList.remove('hidden');
@@ -262,7 +262,9 @@ module.exports = `<!DOCTYPE html>
     });
   }
   socket.on('connect', function () {
-    if (room) return;
+    /* Phone browsers drop the socket when backgrounded. On reconnect,
+       rejoin the same room at once instead of silently leaving it. */
+    if (room) { joinRoom(room.code); return; }
     if (isGuest) {
       var confirmed = false;
       try { confirmed = localStorage.getItem('qj_adult') === '1'; } catch (e) {}

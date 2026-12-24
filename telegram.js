@@ -363,7 +363,9 @@ module.exports = `<!DOCTYPE html>
     if (!triedFrame && lastUrl.indexOf('aznude.com') === -1) {
       triedFrame = true;
       setError('Stream-kii tooska ahaa waa la xannibay. Hadda player-kii film-ka ayaan gudaha halkan ka furayaa…');
-      show('embed'); embed.src = lastUrl;
+      show('embed');
+      var epId = lastUrl.match(/eporner\.com\/(?:video-|embed\/)([A-Za-z0-9]+)/);
+      embed.src = epId ? 'https://www.eporner.com/embed/' + epId[1] + '/' : lastUrl;
     } else {
       stopLocal();
       $('empty').innerHTML = '<div class="big">♥</div>Film-kan halkan kama socon karo — website-ku wuu xannibay.<br>Link kale hoos ku dheji oo <b>▶ Daar</b> taabo.';

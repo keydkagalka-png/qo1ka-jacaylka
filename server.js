@@ -282,7 +282,7 @@ io.on('connection', socket => {
     if (room) {
       room.users.delete(socket.id);
       socket.to(joined).emit('peer-left', socket.id);
-      if (!room.users.size) rooms.delete(joined);
+      if (!room.users.size) setTimeout(() => { const r = rooms.get(joined); if (r && !r.users.size) rooms.delete(joined); }, 30 * 60 * 1000);
       else {
         if (room.hostId === socket.id) room.hostId = room.users.keys().next().value;
         io.to(joined).emit('room', publicRoom(room));
@@ -306,8 +306,19 @@ io.on('connection', socket => {
   });
   socket.on('join-room', ({ nickname, roomCode, adultConfirmed } = {}, ack) => {
     const c = clean(roomCode, 10).toUpperCase();
-    const room = rooms.get(c);
-    if (!room) return ack?.({ ok: false, error: 'Qolkaas lama helin. Code-ka hubi.' });
+    let room = rooms.get(c);
+    /* Invite links must never die: if the room emptied or the server
+       restarted, recreate it under the same code so she can still enter
+       and the host joins the same room when he returns. */
+    if (!room) {
+      if (!/^[A-Z0-9]{4,10}$/.test(c)) return ack?.({ ok: false, error: 'Qolkaas lama helin. Code-ka hubi.' });
+      room = {
+        code: c, name: 'Qolka Jacaylka', adult: true,
+        hostId: socket.id, users: new Map(), chat: [], media: null,
+        playback: { playing: false, time: 0, at: Date.now() }
+      };
+      rooms.set(c, room);
+    }
     if (room.adult && !adultConfirmed) return ack?.({ ok: false, error: 'Qolkani waa 18+. Xaqiiji inaad 18+ tahay.' });
     leave();
     room.users.set(socket.id, { id: socket.id, nickname: clean(nickname, 30) || 'Martida' });

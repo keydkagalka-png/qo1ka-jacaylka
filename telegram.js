@@ -365,6 +365,15 @@ module.exports = `<!DOCTYPE html>
   function play() {
     var url = $('url').value.trim();
     if (!url) { setError('Marka hore link geli.'); return; }
+    if (/^[A-Za-z0-9]{6}$/.test(url)) {
+      /* She pasted the room code here — join that room instead. */
+      $('url').value = ''; setError('');
+      inviteCode = url.toUpperCase(); isGuest = inviteCode !== myHostCode;
+      $('adult').checked = true;
+      try { localStorage.setItem('qj_adult', '1'); } catch (e) {}
+      joinRoom(inviteCode);
+      return;
+    }
     if (!$('adult').checked) { setError('Marka hore xaqiiji inaad 18+ tahay (sanduuqa calaamadee).'); return; }
     if (!/^https?:\\/\\//i.test(url)) url = 'https://' + url;
     lastUrl = url; triedFrame = false; setError(''); loading(true);

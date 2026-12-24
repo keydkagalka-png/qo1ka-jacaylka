@@ -35,7 +35,7 @@ module.exports = `<!DOCTYPE html>
   video, iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
   .hidden { display: none !important; }
   /* Covers the source player's title/download bar so only the film shows. */
-  #topCover { position: absolute; top: 0; left: 0; right: 0; height: 48%;
+  #topCover { position: absolute; top: 0; left: 0; right: 0; height: 58px;
               background: #000; z-index: 3; pointer-events: none; }
   #empty { text-align: center; padding: 20px; color: #cbb8dd; font-size: 15px; line-height: 1.5; }
   #empty .big { font-size: 44px; color: #ff4d7e; }

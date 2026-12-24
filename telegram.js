@@ -210,7 +210,7 @@ module.exports = `<!DOCTYPE html>
   function createRoom() {
     socket.emit('create-room', { nickname: 'Mohammed', roomName: 'Qolka Jacaylka', adult: true }, function (r) {
       if (r && r.ok) {
-        try { localStorage.setItem('qj_host_code', r.room.code); } catch (e) {}
+        try { localStorage.setItem('qj_host_code_v2', r.room.code); } catch (e) {}
         entered(r);
       } else sysMsg('Qolka lama samayn karin. Bogga dib u fur.');
     });
@@ -360,7 +360,7 @@ module.exports = `<!DOCTYPE html>
      and try the site's own player inside this page once. */
   player.addEventListener('error', function () {
     if (!lastUrl || player.classList.contains('hidden')) return;
-    if (!triedFrame) {
+    if (!triedFrame && lastUrl.indexOf('aznude.com') === -1) {
       triedFrame = true;
       setError('Stream-kii tooska ahaa waa la xannibay. Hadda player-kii film-ka ayaan gudaha halkan ka furayaa…');
       show('embed'); embed.src = lastUrl;

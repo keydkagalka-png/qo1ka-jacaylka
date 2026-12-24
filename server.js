@@ -180,11 +180,11 @@ app.post('/api/resolve', async (req, res) => {
        cast names and a download icon over the film, and block this server.
        Their clean HLS stream follows a fixed pattern, so play that in the
        room's own player instead — film only, nothing else on screen. */
-    const az = u.hostname.replace(/^www\./, '') === 'aznude.com' &&
-      u.pathname.match(/^\/azncdn\/[a-f0-9]+\/([a-z0-9-]+)\.html$/i);
+    const az = /(^|\.)aznude\.com$/i.test(u.hostname) &&
+      u.pathname.match(/([a-f0-9]{32}-(?:hi|hd|sd))/i);
     if (az) {
       const hls = `https://cdn2.aznude.com/hls/${az[1]}/${az[1]}.m3u8`;
-      return res.json({ type: 'stream', src: proxyUrl(hls, u.href), direct: hls });
+      return res.json({ type: 'stream', src: hls, direct: hls });
     }
     if (isDirectMedia(u)) return res.json({ type: 'stream', src: proxyUrl(u.href), direct: u.href });
     const page = await fetchPage(u.href);
